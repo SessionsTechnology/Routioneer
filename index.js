@@ -106,7 +106,6 @@ export async function createApplication(options = {}) {
       },
     },
   }))
-  app.use(express.json({ limit: '2mb' }))
   app.use('/api', createApiRouter({
     service,
     notify,

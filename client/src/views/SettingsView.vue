@@ -469,7 +469,7 @@
     <section v-if="tab === 'data'" class="backup-grid">
       <div class="card card-pad stack">
         <h2 class="section-title">Download backup</h2>
-        <p class="muted">Export all settings, people, items, active checkouts, chores, and activity as one JSON file.</p>
+        <p class="muted">Download household settings, people, items, checkouts, chores, and activity. Keep the file private. It contains member PIN hashes.</p>
         <div>
           <a href="/api/admin/export" class="btn btn-primary">Download JSON backup</a>
         </div>
@@ -477,8 +477,10 @@
 
       <div class="card card-pad stack">
         <h2 class="section-title">Restore backup</h2>
-        <p class="muted">Replaces current data with a saved Routioneer JSON backup. Your current admin password stays valid.</p>
+        <p class="muted">Restore a Routioneer JSON backup up to 16 MiB. Your current admin and family board passwords stay in place.</p>
+        <label for="backup-file" class="field-label">JSON backup</label>
         <input
+          id="backup-file"
           ref="backupInput"
           type="file"
           accept="application/json,.json"
@@ -519,7 +521,7 @@
         <h2 id="restore-modal-title" class="modal-title">Restore this backup?</h2>
         <p class="muted">
           Restoring <strong>{{ backupFile?.name }}</strong> will replace all current people, items, chores, checkouts, and settings.
-          A copy of the current database will be saved to <code>db.json.bak</code> first, and your current admin password will stay valid.
+          A copy of the current database will be saved to <code>db.json.bak</code> first. Your admin and family board passwords will stay in place.
         </p>
         <div class="modal-foot">
           <button type="button" class="btn btn-ghost" :disabled="saving" @click="closeRestoreDialog">Cancel</button>

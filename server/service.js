@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { hashSecret, verifySecret } from './auth.js'
-import { emptyDatabase, weekdays } from './database.js'
+import { emptyDatabase, isLegacyDatabase, weekdays } from './database.js'
 
 const MAX_USERS = 100
 const MAX_ITEMS = 250
@@ -178,8 +178,23 @@ function sanitizedSettings(settings) {
   }
 }
 
+function backupIds(input, key, limit = Infinity) {
+  const records = input[key]
+  if (!Array.isArray(records) || records.length > limit) throw new AppError(400, `Invalid backup collection: ${key}.`)
+  const ids = new Set()
+  for (const entry of records) {
+    if (typeof entry?.id !== 'string' || !entry.id.trim() || ids.has(entry.id)) {
+      throw new AppError(400, `The backup contains missing or duplicate IDs in ${key}.`)
+    }
+    ids.add(entry.id)
+  }
+  return ids
+}
+
 function validateBackup(input) {
-  if (!input || typeof input !== 'object' || (!input.settings && !input.adminSettings)) throw new AppError(400, 'This does not look like a Routioneer backup.')
+  if (input?.meta?.version !== 2 && !isLegacyDatabase(input)) {
+    throw new AppError(400, 'Choose a version 2 Routioneer backup or an original ExpressACC database.')
+  }
   if (input.meta?.version === 2) {
     if (typeof input.settings?.applicationName !== 'string' || !input.settings.applicationName.trim() || input.settings.applicationName.length > 80) {
       throw new AppError(400, 'The backup has invalid settings.')
@@ -204,27 +219,48 @@ function validateBackup(input) {
         }
       }
     }
-    const validUsers = Array.isArray(input.users)
-      && input.users.length <= MAX_USERS
-      && input.users.every((user) => user && typeof user.id === 'string' && user.id.length > 0 && typeof user.name === 'string' && user.name.trim().length > 0)
-    const validItems = Array.isArray(input.items)
-      && input.items.length <= MAX_ITEMS
-      && input.items.every((item) => item && typeof item.id === 'string' && item.id.length > 0 && typeof item.name === 'string' && item.name.trim().length > 0)
-    const validChores = input.chores === undefined || (
-      Array.isArray(input.chores)
-      && input.chores.length <= MAX_CHORES
-      && input.chores.every((chore) => chore && typeof chore.id === 'string' && chore.id.length > 0 && typeof chore.title === 'string' && chore.title.trim().length > 0 && VALID_RECURRENCES.has(chore.recurrence))
-    )
-    const validCollections = ['checkouts', 'choreCompletions', 'activity'].every(
-      (key) => input[key] === undefined || (Array.isArray(input[key]) && input[key].every((entry) => entry && typeof entry === 'object')),
-    )
-    if (!validUsers || !validItems || !validChores || !validCollections) throw new AppError(400, 'The backup contains invalid application data.')
-  } else {
-    if (input.users !== undefined && (!Array.isArray(input.users) || input.users.length > MAX_USERS)) {
-      throw new AppError(400, 'The backup contains invalid user data.')
+    const users = backupIds(input, 'users', MAX_USERS)
+    const items = backupIds(input, 'items', MAX_ITEMS)
+    const chores = backupIds(input, 'chores', MAX_CHORES)
+    backupIds(input, 'checkouts', MAX_USERS)
+    backupIds(input, 'choreCompletions')
+    backupIds(input, 'activity')
+
+    const named = (value) => typeof value === 'string' && value.trim()
+    const validAssignments = (entry) => entry.assignedUserIds === undefined
+      || (Array.isArray(entry.assignedUserIds) && entry.assignedUserIds.every((id) => users.has(id)))
+    if (input.users.some((user) => !named(user.name) || !Number.isFinite(user.timeRemainingSeconds) || user.timeRemainingSeconds < 0)
+      || input.items.some((item) => !named(item.name) || !validAssignments(item))
+      || input.chores.some((chore) => !named(chore.title) || !validAssignments(chore) || !VALID_RECURRENCES.has(chore.recurrence)
+        || !Number.isInteger(chore.rewardMinutes) || chore.rewardMinutes < 0)) {
+      throw new AppError(400, 'The backup contains invalid people, items, chores, or assignments.')
     }
-    if (input.items !== undefined && (!Array.isArray(input.items) || input.items.length > MAX_ITEMS)) {
-      throw new AppError(400, 'The backup contains invalid item data.')
+    const validDate = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value))
+    if (input.checkouts.some((entry) => !users.has(entry.userId) || !items.has(entry.itemId) || !validDate(entry.checkedOutAt)
+      || !Number.isFinite(entry.remainingAtCheckout) || entry.remainingAtCheckout < 0)
+      || new Set(input.checkouts.map((entry) => entry.userId)).size !== input.checkouts.length
+      || new Set(input.checkouts.map((entry) => entry.itemId)).size !== input.checkouts.length) {
+      throw new AppError(400, 'The backup contains invalid or conflicting checkouts.')
+    }
+    // Historical decisions can outlive the person or chore. Pending submissions must still be actionable.
+    const validCompletion = (entry) => {
+      if (!validDate(entry.submittedAt) || !named(entry.periodKey)) return false
+      if (entry.status === 'pending') return users.has(entry.userId) && chores.has(entry.choreId)
+      return ['approved', 'rejected'].includes(entry.status) && validDate(entry.reviewedAt)
+    }
+    if (!input.choreCompletions.every(validCompletion)) {
+      throw new AppError(400, 'The backup contains invalid chore submissions.')
+    }
+    if (input.activity.some((entry) => !validDate(entry.createdAt) || typeof entry.message !== 'string')) {
+      throw new AppError(400, 'The backup contains invalid activity history.')
+    }
+  } else {
+    if (input.users.length > MAX_USERS || input.items.length > MAX_ITEMS
+      || input.users.some((user) => typeof user?.userName !== 'string' || !user.userName.trim())
+      || input.items.some((item) => typeof item?.itemName !== 'string' || !item.itemName.trim())
+      || input.userItemAssociations.some((entry) => entry?.userId == null || entry.itemId == null)
+      || (input.adminSettings.timeSettings !== undefined && !Array.isArray(input.adminSettings.timeSettings))) {
+      throw new AppError(400, 'The backup contains invalid ExpressACC records.')
     }
   }
 }
@@ -861,17 +897,10 @@ export function createService(database) {
 
     async importData(input) {
       validateBackup(input)
-      const currentHash = state().settings.passwordHash
-      const currentSecret = state().settings.sessionSecret
-      const currentFamilyHash = state().settings.familyPasswordHash
-      const currentFamilySecret = state().settings.familySessionSecret
-      await database.backup()
-      await database.replace(input, (replacement) => {
-        replacement.settings.passwordHash = currentHash
-        replacement.settings.sessionSecret = currentSecret
-        replacement.settings.familyPasswordHash = currentFamilyHash
-        replacement.settings.familySessionSecret = currentFamilySecret
-        replacement.meta.version = 2
+      await database.replace(input, (replacement, current) => {
+        for (const key of ['isSetup', 'passwordHash', 'sessionSecret', 'familyPasswordHash', 'familySessionSecret']) {
+          replacement.settings[key] = current.settings[key]
+        }
         log(replacement, 'import', 'Database restored from backup')
       })
       return this.getAdminState()

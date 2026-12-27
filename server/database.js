@@ -49,6 +49,12 @@ function currentLocalDate(timeZone) {
   return { key: `${get('year')}-${get('month')}-${get('day')}`, weekday: get('weekday') }
 }
 
+export function isLegacyDatabase(data) {
+  return data?.meta === undefined && data?.settings === undefined
+    && data?.adminSettings && typeof data.adminSettings === 'object' && !Array.isArray(data.adminSettings)
+    && Array.isArray(data.users) && Array.isArray(data.items) && Array.isArray(data.userItemAssociations)
+}
+
 async function migrate(data) {
   if (!data) return emptyDatabase()
   if (data.meta?.version === 2) {
@@ -84,7 +90,8 @@ async function migrate(data) {
       activity: Array.isArray(data.activity) ? data.activity : [],
     }
   }
-  const legacySettings = data.adminSettings || {}
+  if (!isLegacyDatabase(data)) throw new Error('Unrecognized Routioneer database format. The file has not been changed.')
+  const legacySettings = data.adminSettings
   const next = emptyDatabase()
   next.settings.isSetup = Boolean(legacySettings.isSetup)
   next.settings.applicationName = migratedApplicationName(legacySettings.applicationName)
@@ -149,7 +156,6 @@ export async function createDatabase(databaseFile = process.env.DATABASE_FILE ||
   return {
     file: databaseFile,
     read: () => db.data,
-    backup: () => enqueue(() => copyFile(databaseFile, `${databaseFile}.bak`)),
     transaction(operation) {
       return enqueue(async () => {
         const previousData = structuredClone(db.data)
@@ -165,9 +171,11 @@ export async function createDatabase(databaseFile = process.env.DATABASE_FILE ||
       })
     },
     async replace(nextData, afterMigrate) {
-      return this.transaction(async () => {
+      return this.transaction(async (current) => {
         const migratedData = await migrate(structuredClone(nextData))
-        if (afterMigrate) await afterMigrate(migratedData)
+        if (afterMigrate) await afterMigrate(migratedData, current)
+        // The recovery copy must include every write queued before this restore.
+        await copyFile(databaseFile, `${databaseFile}.bak`)
         db.data = migratedData
         return db.data
       })

@@ -470,3 +470,61 @@ test('old resolved daily completions are pruned while pending and one-time compl
   assert.equal(ids.includes('old-daily'), false)
   assert.equal(ids.includes('old-once'), true)
 })
+
+test('unknown, incomplete, and inconsistent backups leave both files untouched', async (t) => {
+  const { service, database } = await fixture(t)
+  await service.importData(service.exportData())
+  const current = await readFile(database.file)
+  const backup = await readFile(database.file + '.bak')
+  const data = service.exportData()
+  const checkout = { id: 'c', userId: data.users[0].id, itemId: data.items[0].id, checkedOutAt: new Date().toISOString(), remainingAtCheckout: 20 }
+  for (const invalid of [
+    { settings: {} },
+    { adminSettings: {} },
+    { ...data, meta: { version: 3 } },
+    { ...data, meta: undefined },
+    { ...data, activity: undefined },
+    { ...data, items: [...data.items, ...data.items] },
+    { ...data, checkouts: [{ ...checkout, itemId: 'unknown' }] },
+    { ...data, checkouts: [checkout, { ...checkout, id: 'd' }] },
+    { ...data, choreCompletions: [{ id: 'chore' }] },
+  ]) {
+    await assert.rejects(service.importData(invalid), { status: 400 })
+  }
+  assert.deepEqual(service.exportData(), data)
+  assert.deepEqual(await readFile(database.file), current)
+  assert.deepEqual(await readFile(database.file + '.bak'), backup)
+})
+
+test('a legacy restore keeps local setup and backs up the last queued change', async (t) => {
+  const { service, database } = await fixture(t)
+  const legacy = {
+    adminSettings: { applicationName: 'My Group', timeSettings: [] },
+    users: [{ id: 1, userName: 'Taylor' }],
+    items: [{ id: 2, itemName: 'Book' }],
+    userItemAssociations: [{ id: 3, userId: 1, itemId: 2 }],
+  }
+  const change = database.transaction((data) => {
+    data.settings.applicationName = 'Immediately before restore'
+    data.settings.familySessionSecret = 'local-session'
+  })
+  const restore = service.importData(legacy)
+  const [, result] = await Promise.all([change, restore])
+  assert.equal(result.settings.applicationName, 'My Group')
+  assert.equal(result.users[0].checkout.item.name, 'Book')
+  assert.equal(result.settings.isSetup, true)
+  assert.equal(database.read().settings.familySessionSecret, 'local-session')
+  assert.equal(await service.verifyAdmin('password123'), true)
+  const backup = JSON.parse(await readFile(database.file + '.bak', 'utf8'))
+  assert.equal(backup.settings.applicationName, 'Immediately before restore')
+})
+
+test('startup never migrates a newer schema as if it were ExpressACC', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-future-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'db.json')
+  const serialized = JSON.stringify({ meta: { version: 3 }, settings: { applicationName: 'Future' } })
+  await writeFile(file, serialized)
+  await assert.rejects(createDatabase(file), /Unrecognized/)
+  assert.equal(await readFile(file, 'utf8'), serialized)
+})

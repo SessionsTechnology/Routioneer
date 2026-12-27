@@ -272,3 +272,25 @@ test('individual creates preserve the collection size limits', async (t) => {
   assert.equal(response.status, 409)
   assert.match((await response.json()).error, /maximum of 250 chores/i)
 })
+
+test('a large valid export can be restored without raising the normal API body limit', async (t) => {
+  const { application, base, cookie } = await fixture(t)
+  const users = await application.service.saveUsers(Array.from({ length: 100 }, (_, i) => ({ name: 'Member ' + i })))
+  const shared = { assignedUserIds: users.slice(0, 99).map((u) => u.id), description: 'a'.repeat(500) }
+  await application.service.saveItems(Array.from({ length: 250 }, (_, i) => ({ ...shared, name: 'Item ' + i })))
+  await application.service.saveChores(Array.from({ length: 250 }, (_, i) => ({
+    ...shared, title: 'Task ' + i, recurrence: 'daily', rewardMinutes: 5,
+  })))
+  const backup = await (await request(base, cookie, '/admin/export', 'GET')).json()
+  assert.ok(Buffer.byteLength(JSON.stringify(backup)) > 2 * 1024 * 1024)
+  assert.equal((await request(base, '', '/admin/import', 'POST', backup)).status, 401)
+  const tooLarge = await request(base, cookie, '/admin/settings', 'PATCH', backup)
+  assert.equal(tooLarge.status, 413)
+  assert.match((await tooLarge.json()).error, /2 MiB/)
+  await application.service.saveChores([])
+  const response = await request(base, cookie, '/admin/import', 'POST', backup)
+  assert.equal(response.status, 200)
+  const restored = await response.json()
+  assert.equal(restored.chores.length, 250)
+  assert.deepEqual(restored.chores[0].assignedUserIds, shared.assignedUserIds)
+})
