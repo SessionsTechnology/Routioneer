@@ -294,3 +294,23 @@ test('a large valid export can be restored without raising the normal API body l
   assert.equal(restored.chores.length, 250)
   assert.deepEqual(restored.chores[0].assignedUserIds, shared.assignedUserIds)
 })
+
+test('one shared kiosk can open more than 20 profiles successfully', async (t) => {
+  const { application, base } = await fixture(t)
+  const people = await application.service.saveUsers(Array.from({ length: 21 }, (_, i) => ({ name: 'Member ' + i })))
+  for (const person of people) {
+    const opened = await request(base, '', '/users/' + person.id + '/unlock', 'POST', { pin: '' })
+    assert.equal(opened.status, 200)
+  }
+})
+
+test('new and edited PINs must be enterable on the numeric keypad', async (t) => {
+  const { base, cookie } = await fixture(t)
+  const invalid = await request(base, cookie, '/admin/users', 'POST', { name: 'Sam', pin: '123A' })
+  assert.equal(invalid.status, 400)
+  const created = await request(base, cookie, '/admin/users', 'POST', { name: 'Sam', pin: '0123' })
+  const { id } = await created.json()
+  const edited = await request(base, cookie, '/admin/users/' + id, 'PATCH', { pin: '12 34' })
+  assert.equal(edited.status, 400)
+  assert.equal((await request(base, '', '/users/' + id + '/unlock', 'POST', { pin: '0123' })).status, 200)
+})

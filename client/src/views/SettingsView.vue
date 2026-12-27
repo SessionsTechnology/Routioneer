@@ -7,13 +7,14 @@
       <div class="block-head">
         <div>
           <h1>People</h1>
-          <p class="muted">Add household members. PINs are optional, and checkout/disabled switches save right away.</p>
+          <p class="muted">PINs are optional and can contain up to 20 digits. Checkout and disabled switches save right away.</p>
         </div>
       </div>
 
       <form class="quick-add" @submit.prevent="createUserNow">
         <input
           id="new-user-name"
+          aria-label="Person’s name"
           v-model="newUser.name"
           type="text"
           class="input"
@@ -22,6 +23,9 @@
         />
         <input
           id="new-user-pin"
+          aria-label="PIN (optional)"
+          pattern="[0-9]{0,20}"
+          title="Use up to 20 digits."
           v-model="newUser.pin"
           type="password"
           inputmode="numeric"
@@ -350,7 +354,10 @@
         <div class="block-head">
           <div>
             <h2 class="section-title">Daily timed-device allowance</h2>
-            <p class="field-hint">Minutes reset at midnight in your selected time zone.</p>
+            <p class="field-hint">
+              Allowances reset at midnight in your selected time zone. To apply a new limit to someone today,
+              choose <strong>Default</strong> on their Overview card. This replaces their remaining time.
+            </p>
           </div>
           <div class="quick-copy">
             <button type="button" class="btn btn-ghost btn-sm" @click="copyMondayToWeekdays">Copy Mon to Mon–Fri</button>
@@ -551,6 +558,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AdminNav from '../components/AdminNav.vue'
 import { api } from '../lib/api.js'
+import { timeZoneOptions } from '../lib/format.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -569,7 +577,6 @@ const backupInput = ref(null)
 const restoreDialog = ref(false)
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const guessedZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-const timeZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [guessedZone, 'UTC']
 
 const settings = reactive({
   applicationName: '',
@@ -584,6 +591,7 @@ const settings = reactive({
   dailyTimeMinutes: Object.fromEntries(weekdays.map((day) => [day, 0]))
 })
 
+const timeZones = computed(() => timeZoneOptions(settings.timeZone))
 const users = ref([])
 const items = ref([])
 const chores = ref([])

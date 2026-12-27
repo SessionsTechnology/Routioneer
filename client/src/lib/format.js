@@ -13,3 +13,8 @@ export function formatDate(value, timeZone) {
 export function choresToDo(user) {
   return Math.max(0, user.assignedChoreCount - (user.pendingChoreCount || 0))
 }
+
+export function timeZoneOptions(selected) {
+  const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
+  return [...new Set(['UTC', selected, ...zones])].sort()
+}

@@ -28,7 +28,7 @@
 
       <div class="pin-display" :class="{ 'pin-display--error': Boolean(error) }">
         <span v-if="!pin.length" class="subtle">Enter PIN</span>
-        <span v-else class="pin-dots" aria-label="Entered PIN">
+        <span v-else class="pin-dots" role="img" :aria-label="`${pin.length} digits entered`">
           <span v-for="idx in pin.length" :key="idx" class="pin-dot" />
         </span>
       </div>
@@ -441,12 +441,13 @@ onBeforeUnmount(() => {
 
 .pin-dots {
   display: inline-flex;
-  gap: 10px;
+  max-width: calc(100% - 20px);
+  gap: clamp(4px, 1.2vw, 7px);
 }
 
 .pin-dot {
   width: 11px;
-  height: 11px;
+  aspect-ratio: 1;
   border-radius: 50%;
   background: var(--text);
 }
@@ -475,6 +476,21 @@ onBeforeUnmount(() => {
   font-size: 0.94rem;
   color: var(--text-secondary);
   background: var(--surface-subtle);
+}
+
+@media (max-height: 700px) and (max-width: 480px) {
+  .pin-card {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .pin-key {
+    height: 46px;
+  }
+
+  .pin-display {
+    height: 42px;
+  }
 }
 
 .profile-stack {

@@ -23,7 +23,11 @@ const settingsSchema = nonEmptyPatch(z.object({
   kioskTimeoutSeconds: z.coerce.number().int().min(5).max(3600),
   dailyTimeMinutes: dailyTime,
 }))
-const userSchema = z.object({ name: z.string().trim().min(1).max(80), pin: z.string().max(20).optional(), clearPin: z.boolean().optional(), disabled: z.boolean().optional(), checkoutEnabled: z.boolean().optional() })
+const userSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  pin: z.string().regex(/^[0-9]{0,20}$/, 'Use up to 20 digits for a PIN.').optional(),
+  clearPin: z.boolean().optional(), disabled: z.boolean().optional(), checkoutEnabled: z.boolean().optional(),
+})
 const itemSchema = z.object({ name: z.string().trim().min(1).max(80), description: z.string().max(500).optional(), isTimed: z.boolean().optional(), disabled: z.boolean().optional(), assignedUserIds: z.array(id).max(100).optional() })
 const choreSchema = z.object({ title: z.string().trim().min(1).max(120), description: z.string().max(500).optional(), rewardMinutes: z.coerce.number().int().min(0).max(1440), recurrence: z.enum(['once', 'daily', 'weekly']), assignedUserIds: z.array(id).max(100).optional(), disabled: z.boolean().optional() })
 const usersSchema = z.array(userSchema.extend({ id: id.optional() })).max(100)
@@ -74,6 +78,11 @@ function getBearer(request) {
 export function createApiRouter({ service, notify, sessionRevoker, recoveryLogger = console.warn }) {
   const router = Router()
   const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false })
+  const profileLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    message: { error: 'Too many unsuccessful profile attempts. Please try again later.' },
+  })
   const recoveryRequestLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false })
   const recoveryLifetimeMs = 10 * 60 * 1000
   let pendingRecovery = null
@@ -215,7 +224,7 @@ export function createApiRouter({ service, notify, sessionRevoker, recoveryLogge
     response.json(service.exportData())
   })
 
-  router.post('/users/:userId/unlock', requireFamily, loginLimiter, asyncRoute(async (request, response) => {
+  router.post('/users/:userId/unlock', requireFamily, profileLimiter, asyncRoute(async (request, response) => {
     const pin = z.object({ pin: z.string().max(20).default('') }).parse(request.body).pin
     const user = await service.unlockUser(request.params.userId, pin)
     response.json({ token: createToken({ scope: 'user', userId: user.id }, service.settings.sessionSecret, 15 * 60) })
