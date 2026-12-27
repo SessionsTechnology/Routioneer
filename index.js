@@ -8,7 +8,7 @@ import { Server } from 'socket.io'
 import { createSessionRevoker, readCookie, verifyToken } from './server/auth.js'
 import { createApiRouter } from './server/api.js'
 import { createDatabase } from './server/database.js'
-import { createService } from './server/service.js'
+import { createService, localDate } from './server/service.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const port = Number(process.env.PORT || 3001)
@@ -48,6 +48,7 @@ export async function createApplication(options = {}) {
 
   let publishInFlight = false
   let publishQueued = false
+  let publishedDay = localDate(new Date(), service.settings.timeZone).key
   const publishCheckoutState = async ({ force = false } = {}) => {
     const sockets = [...io.sockets.sockets.values()]
     const recipients = sockets.filter((socket) => {
@@ -57,9 +58,16 @@ export async function createApplication(options = {}) {
       return allowed
     })
     if (!recipients.length) return
-    if (!force && !service.hasActiveTimedCheckout() && !service.needsDailyReset()) return
+    // A read from another screen may already have applied the midnight reset.
+    const today = localDate(new Date(), service.settings.timeZone).key
+    const rollover = publishedDay !== today || service.needsDailyReset()
+    if (!force && !rollover && !service.hasActiveTimedCheckout()) return
     const state = await service.getPublicState()
-    for (const socket of recipients) socket.emit('checkout:update', state)
+    publishedDay = today
+    for (const socket of recipients) {
+      if (rollover && !force) socket.emit('state:changed')
+      socket.emit('checkout:update', state)
+    }
   }
 
   const triggerPublish = (optionsArg) => {

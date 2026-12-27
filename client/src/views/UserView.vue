@@ -202,6 +202,7 @@ const idleTimeoutSeconds = ref(30)
 const state = reactive({ user: null, availableItems: [], chores: [], checkoutBlocked: false })
 const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll']
 let idleTimer
+let disposed = false
 let lastActivityAt = Date.now()
 
 const requiredChoresRemaining = computed(() =>
@@ -294,6 +295,7 @@ function leaveInactiveProfile() {
 }
 
 function scheduleIdleTimeout() {
+  if (disposed) return
   window.clearTimeout(idleTimer)
   const remaining = Math.max(0, timeoutMilliseconds() - (Date.now() - lastActivityAt))
   idleTimer = window.setTimeout(leaveInactiveProfile, remaining)
@@ -360,6 +362,7 @@ const completeChore = (chore) => act(`/chores/${chore.id}/complete`, {}, `“${c
 const undoChoreSubmission = (chore) => act(`/chores/${chore.id}/complete`, undefined, `“${chore.title}” submission undone.`, 'DELETE')
 
 const onChanged = () => {
+  if (!accessReady.value) return
   if (token.value) load()
   else prepareAccess()
   refreshIdleSettings()
@@ -390,16 +393,19 @@ onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
   document.addEventListener('visibilitychange', checkAfterVisibilityChange)
   scheduleIdleTimeout()
-  await Promise.all([refreshIdleSettings(), prepareAccess()])
+  socket.on('connect', onChanged)
   socket.on('state:changed', onChanged)
   socket.on('checkout:update', onTick)
+  await Promise.all([refreshIdleSettings(), prepareAccess()])
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.clearTimeout(idleTimer)
   for (const event of activityEvents) window.removeEventListener(event, recordActivity)
   window.removeEventListener('keydown', handleKeydown)
   document.removeEventListener('visibilitychange', checkAfterVisibilityChange)
+  socket.off('connect', onChanged)
   socket.off('state:changed', onChanged)
   socket.off('checkout:update', onTick)
 })

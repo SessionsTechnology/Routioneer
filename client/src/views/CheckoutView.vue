@@ -177,6 +177,9 @@ async function lockFamilySpace() {
 
 onMounted(async () => {
   clockInterval = window.setInterval(() => { currentTime.value = new Date() }, 1000)
+  socket.on('connect', refreshStatus)
+  socket.on('checkout:update', update)
+  socket.on('state:changed', refreshStatus)
   try {
     const [state, status] = await Promise.all([api('/state'), api('/status')])
     update(state)
@@ -186,12 +189,11 @@ onMounted(async () => {
     if (exception.status === 401) return router.replace({ name: 'family-login', query: { redirect: '/checkout' } })
     error.value = exception.message
   }
-  socket.on('checkout:update', update)
-  socket.on('state:changed', refreshStatus)
 })
 
 onBeforeUnmount(() => {
   window.clearInterval(clockInterval)
+  socket.off('connect', refreshStatus)
   socket.off('checkout:update', update)
   socket.off('state:changed', refreshStatus)
 })

@@ -385,3 +385,32 @@ test('family logout revokes that session across HTTP and WebSockets without affe
   assert.equal((await fetch(`${base}/state`, { headers: { cookie: deviceACookie } })).status, 401)
   assert.equal((await fetch(`${base}/state`, { headers: { cookie: deviceBCookie } })).status, 200)
 })
+
+test('midnight rollover refreshes open profiles and the full board', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-midnight-'))
+  const application = await createApplication({ databaseFile: join(directory, 'db.json') })
+  const { service, database, server } = application
+  t.after(async () => {
+    await application.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const user = await service.createUser({ name: 'Alex' })
+  const item = await service.createItem({ name: 'Tablet', isTimed: true })
+  await service.setTime(user.id, 900)
+  await service.checkout(user.id, item.id)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const client = createSocketClient(`http://127.0.0.1:${server.address().port}`, { transports: ['websocket'] })
+  t.after(() => client.close())
+  const next = (event) => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Missing ' + event)), 5000)
+    client.once(event, (data) => { clearTimeout(timeout); resolve(data) })
+  })
+  const initial = await next('checkout:update')
+  assert.equal(initial.users[0].checkout.item.id, item.id)
+  const changed = next('state:changed')
+  const updated = next('checkout:update')
+  await database.transaction((data) => { data.users[0].timeDate = '2000-01-01' })
+  const [, state] = await Promise.all([changed, updated])
+  assert.equal(state.users[0].checkout, null)
+  assert.equal(state.users[0].timeRemainingSeconds, 0)
+})
