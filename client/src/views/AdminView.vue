@@ -61,21 +61,21 @@
       </div>
 
       <div class="row-list">
-          <div v-for="completion in pending.slice(0, pendingLimit)" :key="completion.id" class="approval-row">
+        <div v-for="completion in pending.slice(0, pendingLimit)" :key="completion.id" class="approval-row">
           <div>
             <div class="row-title">{{ completion.choreTitle }}</div>
-              <div class="row-sub">{{ completion.userName }} · {{ formatDate(completion.submittedAt, timeZone) }}</div>
+            <div class="row-sub">{{ completion.userName }} · {{ formatDate(completion.submittedAt, timeZone) }}</div>
           </div>
-            <div class="row-actions" role="group" :aria-label="`${completion.choreTitle} for ${completion.userName}`">
-              <button type="button" class="btn btn-danger-soft btn-sm" :disabled="reviewing.has(completion.id)" @click="review(completion, 'rejected')">Reject</button>
-              <button type="button" class="btn btn-primary btn-sm" :disabled="reviewing.has(completion.id)" @click="review(completion, 'approved')">
-                Approve<template v-if="rewards.get(completion.choreId)"> · +{{ rewards.get(completion.choreId) }} min</template>
-              </button>
+          <div class="row-actions" role="group" :aria-label="`${completion.choreTitle} for ${completion.userName}`">
+            <button type="button" class="btn btn-danger-soft btn-sm" :disabled="reviewing.has(completion.id)" @click="review(completion, 'rejected')">Reject</button>
+            <button type="button" class="btn btn-primary btn-sm" :disabled="reviewing.has(completion.id)" @click="review(completion, 'approved')">
+              Approve<template v-if="rewards.get(completion.choreId)"> · +{{ rewards.get(completion.choreId) }} min</template>
+            </button>
           </div>
         </div>
-          <button v-if="pending.length > pendingLimit" type="button" class="btn btn-secondary btn-sm" @click="pendingLimit += 8">
-            Show more submissions ({{ pending.length - pendingLimit }} left)
-          </button>
+        <button v-if="pending.length > pendingLimit" type="button" class="btn btn-secondary btn-sm" @click="pendingLimit += 8">
+          Show more submissions ({{ pending.length - pendingLimit }} left)
+        </button>
       </div>
     </section>
 
