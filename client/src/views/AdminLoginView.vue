@@ -1,45 +1,84 @@
 <template>
-  <v-row justify="center">
-    <v-col cols="12" sm="9" md="6" lg="5">
-      <div class="text-center mb-7"><p class="eyebrow">Admin access</p></div>
-      <v-card class="panel-card login-card">
-        <v-card-text class="pa-5 pa-sm-8 text-center">
-          <v-avatar color="secondary" variant="tonal" size="72" class="login-avatar mb-5"><v-icon icon="mdi-shield-lock-outline" size="38" /></v-avatar>
-          <h1 class="compact-heading mb-2">{{ recoveryMode ? 'Reset admin password' : 'Parent sign in' }}</h1>
-          <p class="muted mb-7">{{ recoveryMode ? 'Use the recovery code from the Docker logs.' : 'Enter the admin password to continue.' }}</p>
-          <v-alert v-if="success" type="success" variant="tonal" class="mb-5 text-left">{{ success }}</v-alert>
-          <v-alert v-if="error" type="error" variant="tonal" class="mb-5 text-left">{{ error }}</v-alert>
-          <v-form v-if="!recoveryMode" @submit.prevent="login">
-            <v-text-field v-model="password" label="Admin password" type="password" autocomplete="current-password" autofocus />
-            <v-btn type="submit" color="primary" size="large" append-icon="mdi-arrow-right" block :loading="loading">Sign in</v-btn>
-            <v-btn class="mt-3" variant="text" block :disabled="loading" @click="startRecovery">Forgot admin password?</v-btn>
-          </v-form>
-          <v-form v-else @submit.prevent="resetPassword">
-            <v-alert v-if="recoveryRequested" type="info" variant="tonal" class="mb-5 text-left">
-              A recovery code was written to the container logs. On the Docker host, run
-              <code>docker compose logs routioneer</code>. The code expires in 10 minutes.
-            </v-alert>
-            <template v-if="recoveryRequested">
-              <v-text-field v-model="recovery.code" label="Recovery code" autocomplete="one-time-code" autofocus />
-              <v-text-field v-model="recovery.password" label="New admin password" type="password" autocomplete="new-password" hint="Use at least 8 characters" persistent-hint class="mb-2" />
-              <v-text-field v-model="recovery.confirmPassword" label="Confirm new password" type="password" autocomplete="new-password" />
-              <v-btn type="submit" color="primary" size="large" block :loading="loading">Reset password</v-btn>
-              <v-btn class="mt-3" variant="text" block :disabled="loading" @click="requestRecovery">Send a new code to the logs</v-btn>
-            </template>
-            <v-btn v-else color="primary" size="large" prepend-icon="mdi-console" block :loading="loading" @click="requestRecovery">Send recovery code to Docker logs</v-btn>
-            <v-btn class="mt-3" variant="text" block :disabled="loading" @click="cancelRecovery">Back to sign in</v-btn>
-          </v-form>
-        </v-card-text>
-      </v-card>
-      <div class="text-center mt-5"><v-btn to="/" variant="text" prepend-icon="mdi-arrow-left">Back home</v-btn></div>
-    </v-col>
-  </v-row>
+  <section class="narrow-wrap">
+    <div class="card card-pad">
+      <h1 class="login-title">{{ recoveryMode ? 'Reset admin password' : 'Parent admin sign in' }}</h1>
+      <p class="login-sub">
+        {{ recoveryMode ? 'Generate a one-time recovery code in the server logs, then enter it below.' : 'Enter your admin password to manage chores, timers, and settings.' }}
+      </p>
+
+      <div v-if="success" class="alert alert-success" role="status">{{ success }}</div>
+      <div v-if="error" class="alert alert-error" role="alert">{{ error }}</div>
+
+      <form v-if="!recoveryMode" class="form-stack" @submit.prevent="login">
+        <div class="field">
+          <label class="field-label" for="admin-password">Admin password</label>
+          <input
+            id="admin-password"
+            v-model="password"
+            type="password"
+            class="input"
+            autocomplete="current-password"
+            autofocus
+            required
+          />
+        </div>
+        <button id="admin-login-submit" type="submit" class="btn btn-primary btn-lg btn-block" :disabled="loading">
+          {{ loading ? 'Signing in…' : 'Sign in' }}
+        </button>
+        <button type="button" class="btn btn-ghost btn-block" :disabled="loading" @click="startRecovery">
+          Forgot admin password?
+        </button>
+      </form>
+
+      <form v-else class="form-stack" @submit.prevent="resetPassword">
+        <div v-if="recoveryRequested" class="alert alert-info">
+          <div>
+            A recovery code was printed to your server logs (<code>docker compose logs routioneer</code>). It expires in 10 minutes.
+          </div>
+        </div>
+
+        <template v-if="recoveryRequested">
+          <div class="field">
+            <label class="field-label" for="recovery-code">Recovery code</label>
+            <input id="recovery-code" v-model="recovery.code" type="text" class="input" autocomplete="one-time-code" autofocus required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="recovery-new-pass">New admin password</label>
+            <input id="recovery-new-pass" v-model="recovery.password" type="password" class="input" autocomplete="new-password" minlength="8" required />
+          </div>
+          <div class="field">
+            <label class="field-label" for="recovery-confirm-pass">Confirm new password</label>
+            <input id="recovery-confirm-pass" v-model="recovery.confirmPassword" type="password" class="input" autocomplete="new-password" minlength="8" required />
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg btn-block" :disabled="loading">
+            {{ loading ? 'Resetting…' : 'Reset password' }}
+          </button>
+          <button type="button" class="btn btn-secondary btn-block" :disabled="loading" @click="requestRecovery">
+            Send a new code to logs
+          </button>
+        </template>
+
+        <button v-else type="button" class="btn btn-primary btn-lg btn-block" :disabled="loading" @click="requestRecovery">
+          {{ loading ? 'Sending…' : 'Send recovery code to server logs' }}
+        </button>
+
+        <button type="button" class="btn btn-ghost btn-block" :disabled="loading" @click="cancelRecovery">
+          Back to sign in
+        </button>
+      </form>
+    </div>
+
+    <div class="back-row">
+      <router-link to="/" class="btn btn-ghost btn-sm">← Back home</router-link>
+    </div>
+  </section>
 </template>
 
 <script setup>
 import { inject, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api.js'
+
 const router = useRouter()
 const socket = inject('socket')
 const password = ref('')
@@ -49,17 +88,28 @@ const success = ref('')
 const recoveryMode = ref(false)
 const recoveryRequested = ref(false)
 const recovery = reactive({ code: '', password: '', confirmPassword: '' })
+
 async function login() {
-  loading.value = true; error.value = ''; success.value = ''
-  try { await api('/admin/login', { method: 'POST', body: { password: password.value } }); socket.disconnect().connect(); await router.replace('/admin') }
-  catch (exception) { error.value = exception.message }
-  finally { loading.value = false }
+  loading.value = true
+  error.value = ''
+  success.value = ''
+  try {
+    await api('/admin/login', { method: 'POST', body: { password: password.value } })
+    socket.disconnect().connect()
+    await router.replace('/admin')
+  } catch (exception) {
+    error.value = exception.message
+  } finally {
+    loading.value = false
+  }
 }
+
 function startRecovery() {
   recoveryMode.value = true
   error.value = ''
   success.value = ''
 }
+
 function cancelRecovery() {
   recoveryMode.value = false
   recoveryRequested.value = false
@@ -68,6 +118,7 @@ function cancelRecovery() {
   recovery.confirmPassword = ''
   error.value = ''
 }
+
 async function requestRecovery() {
   loading.value = true
   error.value = ''
@@ -75,9 +126,13 @@ async function requestRecovery() {
     await api('/admin/recovery/request', { method: 'POST' })
     recoveryRequested.value = true
     recovery.code = ''
-  } catch (exception) { error.value = exception.message }
-  finally { loading.value = false }
+  } catch (exception) {
+    error.value = exception.message
+  } finally {
+    loading.value = false
+  }
 }
+
 async function resetPassword() {
   error.value = ''
   success.value = ''
@@ -89,14 +144,47 @@ async function resetPassword() {
   try {
     await api('/admin/recovery/reset', { method: 'POST', body: { code: recovery.code, password: recovery.password } })
     cancelRecovery()
-    success.value = 'Your admin password was reset. Sign in with the new password.'
+    success.value = 'Admin password reset. Sign in with your new password.'
     password.value = ''
-  } catch (exception) { error.value = exception.message }
-  finally { loading.value = false }
+  } catch (exception) {
+    error.value = exception.message
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
 <style scoped>
-.login-avatar { border: 1px solid rgba(54, 95, 125, .24); box-shadow: 5px 5px 0 rgba(54, 95, 125, .12); }
-.v-alert code { display: block; margin-top: 8px; font-weight: 700; overflow-wrap: anywhere; }
+.narrow-wrap {
+  max-width: 440px;
+  margin: 24px auto 0;
+}
+
+.login-title {
+  margin: 0 0 8px;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.login-sub {
+  margin: 0 0 20px;
+  color: var(--text-secondary);
+  font-size: 0.94rem;
+}
+
+.form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.back-row {
+  margin-top: 14px;
+  text-align: center;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86em;
+}
 </style>

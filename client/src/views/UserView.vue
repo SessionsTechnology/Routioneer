@@ -1,125 +1,184 @@
 <template>
-  <v-row justify="center">
-    <v-col cols="12" md="9" lg="8">
-      <header class="page-header user-page-header mb-8">
-        <div v-if="!accessReady" class="page-header-copy">
-          <p class="eyebrow mb-2">Profile access</p>
-          <h1 class="page-heading mb-3">Opening profile…</h1>
-        </div>
-        <div v-else-if="!token" class="page-header-copy">
-          <p class="eyebrow mb-2">Profile access</p>
-          <h1 class="page-heading mb-3">Enter your PIN</h1>
-          <p class="page-lede">Enter the PIN your admin gave you to continue.</p>
-        </div>
-        <div v-else-if="state.user" class="page-header-copy">
-          <p class="eyebrow mb-2">Welcome back</p>
-          <h1 class="page-heading mb-3">{{ state.user.name }}</h1>
-          <p v-if="state.user.checkoutEnabled" class="page-lede">You have <strong class="text-primary">{{ formatDuration(state.user.timeRemainingSeconds) }}</strong> remaining today.</p>
-          <p v-else class="page-lede">Your assigned chores are ready below.</p>
-        </div>
-        <v-btn to="/checkout" variant="text" prepend-icon="mdi-arrow-left">All users</v-btn>
-      </header>
+  <section class="user-page">
+    <header class="page-head">
+      <div v-if="!accessReady">
+        <h1>Opening profile…</h1>
+      </div>
+      <div v-else-if="!token">
+        <h1>Enter your PIN</h1>
+        <p>Type or tap the PIN for your profile.</p>
+      </div>
+      <div v-else-if="state.user">
+        <h1>{{ state.user.name }}</h1>
+        <p v-if="state.user.checkoutEnabled">
+          <strong class="mono">{{ formatDuration(state.user.timeRemainingSeconds) }}</strong> left today
+        </p>
+        <p v-else>Your chores for today</p>
+      </div>
+      <router-link id="user-back-btn" to="/checkout" class="btn btn-secondary btn-sm">← Family board</router-link>
+    </header>
 
-      <v-card v-if="!accessReady" class="panel-card pin-card mx-auto" max-width="520">
-        <v-card-text class="pin-card-body text-center">
-          <v-progress-circular indeterminate color="primary" size="52" width="5" class="mb-5" />
-          <p class="muted mb-0">Checking profile access…</p>
-        </v-card-text>
-      </v-card>
+    <div v-if="!accessReady" class="card card-pad loading-note">
+      Checking profile access…
+    </div>
 
-      <v-card v-else-if="!token" class="panel-card pin-card mx-auto" max-width="520">
-        <v-card-text class="pin-card-body text-center">
-          <v-avatar color="primary" variant="tonal" size="72" class="mb-6"><v-icon icon="mdi-dialpad" size="38" /></v-avatar>
-          <v-alert v-if="error" type="error" variant="tonal" class="mb-5 text-left">{{ error }}</v-alert>
-          <v-text-field v-model="pin" label="PIN" type="password" inputmode="numeric" autocomplete="off" autofocus @keyup.enter="unlock" />
-          <div class="pin-grid mb-5">
-            <v-btn v-for="number in [1,2,3,4,5,6,7,8,9]" :key="number" size="x-large" variant="tonal" @click="pin += number">{{ number }}</v-btn>
-            <v-btn size="x-large" variant="tonal" color="warning" icon="mdi-backspace-outline" aria-label="Delete digit" @click="pin = pin.slice(0, -1)" />
-            <v-btn size="x-large" variant="tonal" @click="pin += '0'">0</v-btn>
-            <v-btn size="x-large" color="primary" icon="mdi-check" aria-label="Continue" :loading="loading" @click="unlock" />
+    <!-- PIN entry -->
+    <div v-else-if="!token" class="card card-pad pin-card">
+      <div v-if="error" class="alert alert-error" role="alert">{{ error }}</div>
+
+      <div class="pin-display" :class="{ 'pin-display--error': Boolean(error) }">
+        <span v-if="!pin.length" class="subtle">Enter PIN</span>
+        <span v-else class="pin-dots" aria-label="Entered PIN">
+          <span v-for="idx in pin.length" :key="idx" class="pin-dot" />
+        </span>
+      </div>
+
+      <div class="pin-grid">
+        <button
+          v-for="num in [1,2,3,4,5,6,7,8,9]"
+          :key="num"
+          type="button"
+          class="pin-key"
+          @click="appendDigit(String(num))"
+        >
+          {{ num }}
+        </button>
+        <button type="button" class="pin-key pin-key--alt" @click="pin = ''">Clear</button>
+        <button type="button" class="pin-key" @click="appendDigit('0')">0</button>
+        <button type="button" class="pin-key pin-key--alt" aria-label="Delete digit" @click="pin = pin.slice(0, -1)">⌫</button>
+      </div>
+
+      <button id="pin-unlock-btn" type="button" class="btn btn-primary btn-lg btn-block" :disabled="!pin.length || loading" @click="unlock">
+        {{ loading ? 'Checking…' : 'Unlock' }}
+      </button>
+    </div>
+
+    <!-- Unlocked profile -->
+    <template v-else-if="state.user">
+      <div v-if="message" class="alert alert-success" role="status">
+        <span>{{ message }}</span>
+        <button type="button" class="btn btn-ghost btn-sm" @click="message = ''">Dismiss</button>
+      </div>
+      <div v-if="error" class="alert alert-error" role="alert">
+        <span>{{ error }}</span>
+        <button type="button" class="btn btn-ghost btn-sm" @click="error = ''">Dismiss</button>
+      </div>
+
+      <div class="profile-stack">
+        <!-- Chores card -->
+        <section v-if="state.chores.length || !state.user.checkoutEnabled" class="card card-pad">
+          <div class="block-head">
+            <h2 class="section-title">Chores</h2>
+            <span v-if="requiredChoresRemaining > 0 && state.user.checkoutEnabled" class="tag tag-amber">
+              {{ requiredChoresRemaining }} required before checkout
+            </span>
           </div>
-        </v-card-text>
-      </v-card>
 
-      <template v-else-if="state.user">
-        <v-alert v-if="message" type="success" variant="tonal" closable class="mb-5" @click:close="message = ''">{{ message }}</v-alert>
-        <v-alert v-if="error" type="error" variant="tonal" closable class="mb-5" @click:close="error = ''">{{ error }}</v-alert>
-        <v-card v-if="state.chores.length || !state.user.checkoutEnabled" class="panel-card user-panel" :class="{ 'mb-7': state.user.checkoutEnabled }">
-          <v-card-text class="user-panel-body">
-            <div class="content-section-header mb-5">
-              <div><p class="eyebrow mb-2">Responsibilities and rewards</p><h2 class="section-heading">Chores</h2></div>
-            </div>
-            <div class="chore-list">
-              <div v-for="chore in state.chores" :key="chore.id" class="chore-list-item">
-                <v-avatar color="secondary" variant="tonal"><v-icon icon="mdi-broom" /></v-avatar>
-                <div class="chore-copy"><h3>{{ chore.title }}</h3><p class="muted text-caption">{{ chore.description || `${chore.recurrence} chore` }}</p></div>
-                <v-chip v-if="chore.completionStatus === 'approved'" color="success" variant="tonal" class="chore-action">Approved</v-chip>
-                <v-btn v-else-if="chore.completionStatus === 'pending'" color="warning" variant="tonal" prepend-icon="mdi-undo" class="chore-action" :loading="loading" @click="undoChoreSubmission(chore)">Undo submission</v-btn>
-                <v-btn v-else color="secondary" variant="tonal" class="chore-action" :loading="loading" @click="completeChore(chore)">{{ choreButtonLabel(chore) }}</v-btn>
+          <div v-if="state.chores.length" class="list-stack">
+            <div v-for="chore in state.chores" :key="chore.id" class="list-row">
+              <div class="list-row__copy">
+                <div class="list-row__title">
+                  {{ chore.title }}
+                  <span v-if="chore.rewardMinutes" class="tag tag-green">+{{ chore.rewardMinutes }}m</span>
+                </div>
+                <div class="list-row__sub">{{ chore.description || `${chore.recurrence} chore` }}</div>
+              </div>
+
+              <div class="list-row__action">
+                <span v-if="chore.completionStatus === 'approved'" class="tag tag-green">Approved</span>
+                <template v-else-if="chore.completionStatus === 'pending'">
+                  <span class="tag tag-amber">Waiting for parent</span>
+                  <button type="button" class="btn btn-ghost btn-sm" :disabled="loading" @click="undoChoreSubmission(chore)">
+                    Undo
+                  </button>
+                </template>
+                <button
+                  v-else
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  :disabled="loading"
+                  @click="completeChore(chore)"
+                >
+                  Mark done
+                </button>
               </div>
             </div>
-            <div v-if="!state.chores.length" class="empty-state">No chores are assigned right now.</div>
-          </v-card-text>
-        </v-card>
-        <v-card v-if="state.user.checkoutEnabled && state.user.checkout" class="panel-card user-panel mb-7">
-          <v-card-text class="user-panel-body">
-            <div class="content-section-header mb-5">
-              <p class="eyebrow">Currently checked out</p>
+          </div>
+
+          <div v-else class="empty-box">No chores assigned right now.</div>
+        </section>
+
+        <!-- Checked-out item card -->
+        <section v-if="state.user.checkoutEnabled && state.user.checkout" class="card card-pad active-checkout">
+          <div class="block-head">
+            <h2 class="section-title">Currently checked out</h2>
+            <span class="tag tag-amber">In use</span>
+          </div>
+
+          <div class="checkout-box">
+            <div>
+              <div class="checkout-box__name">{{ state.user.checkout.item.name }}</div>
+              <p v-if="state.user.checkout.item.description" class="muted checkout-box__desc">
+                {{ state.user.checkout.item.description }}
+              </p>
             </div>
-            <div class="user-checkout-summary">
-              <v-avatar color="accent" variant="tonal" size="68"><v-icon icon="mdi-gamepad-variant-outline" size="36" /></v-avatar>
-              <div class="user-checkout-copy">
-                <h2 class="user-checkout-title">{{ state.user.checkout.item.name }}</h2>
-                <p class="muted">{{ state.user.checkout.item.description || 'Shared item' }}</p>
+            <div class="checkout-box__timer">
+              <span class="subtle">Time left</span>
+              <strong class="mono">{{ formatDuration(state.user.timeRemainingSeconds) }}</strong>
+            </div>
+          </div>
+
+          <button
+            id="user-checkin-btn"
+            type="button"
+            class="btn btn-primary btn-lg btn-block"
+            :disabled="loading"
+            @click="checkin"
+          >
+            {{ loading ? 'Returning…' : `Return ${state.user.checkout.item.name}` }}
+          </button>
+        </section>
+
+        <!-- Available items card (1-tap checkout!) -->
+        <section v-else-if="state.user.checkoutEnabled" class="card card-pad">
+          <div class="block-head">
+            <h2 class="section-title">Available items</h2>
+            <span class="subtle">Tap an item to check it out</span>
+          </div>
+
+          <div v-if="state.checkoutBlocked" class="alert alert-warn">
+            Finish and get parent approval for {{ requiredChoresRemaining }} required {{ requiredChoresRemaining === 1 ? 'chore' : 'chores' }} above before borrowing an item.
+          </div>
+
+          <div v-if="state.availableItems.length" class="list-stack">
+            <div v-for="item in state.availableItems" :key="item.id" class="list-row">
+              <div class="list-row__copy">
+                <div class="list-row__title">
+                  {{ item.name }}
+                  <span class="tag" :class="item.isTimed ? 'tag-amber' : 'tag-green'">
+                    {{ item.isTimed ? 'Uses time' : 'Untimed' }}
+                  </span>
+                </div>
+                <div v-if="item.description" class="list-row__sub">{{ item.description }}</div>
               </div>
-              <div class="user-checkout-time">
-                <span class="muted text-caption">TIME REMAINING</span>
-                <div class="stat-number">{{ formatDuration(state.user.timeRemainingSeconds) }}</div>
-              </div>
-            </div>
-          </v-card-text>
-          <v-card-actions class="user-panel-actions">
-            <v-spacer />
-            <v-btn color="accent" size="large" prepend-icon="mdi-tray-arrow-down" :loading="loading" @click="checkin">Check in item</v-btn>
-          </v-card-actions>
-        </v-card>
-        <v-card v-else-if="state.user.checkoutEnabled" class="panel-card user-panel mb-7">
-          <v-card-text class="user-panel-body">
-            <div class="content-section-header mb-5">
-              <div><p class="eyebrow mb-2">Available now</p><h2 class="section-heading">Choose an item</h2></div>
-            </div>
-            <v-alert v-if="state.checkoutBlocked" type="warning" variant="tonal" class="mb-5">
-              Finish and get approval for {{ requiredChoresRemaining }} required {{ requiredChoresRemaining === 1 ? 'chore' : 'chores' }} before checking out an item.
-            </v-alert>
-            <v-radio-group v-model="selectedItem" hide-details>
-              <v-card
-                v-for="item in state.availableItems"
-                :key="item.id"
-                variant="outlined"
-                class="selection-card mb-3 pa-2"
-                :class="{ 'clickable': !state.checkoutBlocked, 'selection-card--selected': selectedItem === item.id }"
-                @click="selectItem(item.id)"
+
+              <button
+                :id="`checkout-item-${item.id}`"
+                type="button"
+                class="btn btn-primary btn-sm"
+                :disabled="loading || state.checkoutBlocked"
+                @click="checkout(item.id)"
               >
-                <v-radio :value="item.id" color="primary" :disabled="state.checkoutBlocked">
-                  <template #label>
-                    <div class="available-item-label ml-2">
-                      <div class="available-item-heading"><strong>{{ item.name }}</strong><v-chip v-if="item.isTimed" size="x-small" color="warning" variant="tonal">Uses time</v-chip></div>
-                      <div class="muted text-caption">{{ item.description }}</div>
-                    </div>
-                  </template>
-                </v-radio>
-              </v-card>
-            </v-radio-group>
-            <div v-if="!state.availableItems.length" class="empty-state">No items are available right now.</div>
-          </v-card-text>
-          <v-card-actions class="user-panel-actions">
-            <v-spacer />
-            <v-btn color="primary" size="large" :disabled="!selectedItem || state.checkoutBlocked" :loading="loading" @click="checkout">Check out selection</v-btn>
-          </v-card-actions>
-        </v-card>
-      </template>
-    </v-col>
-  </v-row>
+                Check out
+              </button>
+            </div>
+          </div>
+
+          <div v-else class="empty-box">No items are available right now.</div>
+        </section>
+      </div>
+    </template>
+  </section>
 </template>
 
 <script setup>
@@ -127,34 +186,66 @@ import { computed, inject, onBeforeUnmount, onMounted, reactive, ref } from 'vue
 import { useRoute, useRouter } from 'vue-router'
 import { api, userApi } from '../lib/api.js'
 import { formatDuration } from '../lib/format.js'
-const route = useRoute(); const router = useRouter(); const socket = inject('socket')
+
+const route = useRoute()
+const router = useRouter()
+const socket = inject('socket')
 const userId = route.params.id
 const token = ref('')
-const pin = ref(''); const selectedItem = ref(''); const loading = ref(false); const error = ref(''); const message = ref('')
+const pin = ref('')
+const loading = ref(false)
+const error = ref('')
+const message = ref('')
 const accessReady = ref(false)
 const idleTimeoutSeconds = ref(30)
 const state = reactive({ user: null, availableItems: [], chores: [], checkoutBlocked: false })
 const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll']
-let idleTimer; let lastActivityAt = Date.now()
-const requiredChoresRemaining = computed(() => state.chores.filter((chore) => chore.requiredForCheckout && chore.completionStatus !== 'approved').length)
-const choreButtonLabel = (chore) => {
-  if (chore.requiredForCheckout && state.user.checkoutEnabled) return chore.rewardMinutes ? `Submit required chore · +${chore.rewardMinutes}m` : 'Submit required chore'
-  return chore.rewardMinutes ? `Submit · +${chore.rewardMinutes}m` : 'Submit chore'
+let idleTimer
+let lastActivityAt = Date.now()
+
+const requiredChoresRemaining = computed(() =>
+  state.chores.filter((chore) => chore.requiredForCheckout && chore.completionStatus !== 'approved').length
+)
+
+function appendDigit(d) {
+  if (pin.value.length >= 20) return
+  if (error.value) error.value = ''
+  pin.value += d
 }
+
+function handleKeydown(event) {
+  if (!accessReady.value || token.value) return
+  if (event.key >= '0' && event.key <= '9') {
+    event.preventDefault()
+    appendDigit(event.key)
+  } else if (event.key === 'Backspace') {
+    event.preventDefault()
+    pin.value = pin.value.slice(0, -1)
+  } else if (event.key === 'Enter' && pin.value.length) {
+    event.preventDefault()
+    unlock()
+  }
+}
+
 async function load() {
   if (!token.value) return
-  try { Object.assign(state, await userApi(userId, token.value)) }
-  catch (exception) {
+  try {
+    Object.assign(state, await userApi(userId, token.value))
+  } catch (exception) {
     if (exception.status === 401) {
       if (await redirectIfFamilySessionExpired()) return
       token.value = ''
-    } else error.value = exception.message
+    } else {
+      error.value = exception.message
+    }
   }
 }
+
 function clearProtectedState() {
   token.value = ''
-  Object.assign(state, { user:null, availableItems:[], chores:[], checkoutBlocked:false })
+  Object.assign(state, { user: null, availableItems: [], chores: [], checkoutBlocked: false })
 }
+
 async function redirectIfFamilySessionExpired() {
   try {
     await api('/family/me')
@@ -162,10 +253,11 @@ async function redirectIfFamilySessionExpired() {
   } catch (exception) {
     if (exception.status !== 401) return false
     clearProtectedState()
-    await router.replace({ name:'family-login', query:{ redirect:route.fullPath } })
+    await router.replace({ name: 'family-login', query: { redirect: route.fullPath } })
     return true
   }
 }
+
 async function prepareAccess() {
   try {
     if (token.value) await load()
@@ -177,37 +269,68 @@ async function prepareAccess() {
     }
   } catch (exception) {
     if (exception.status !== 401 || !(await redirectIfFamilySessionExpired())) error.value = exception.message
+  } finally {
+    accessReady.value = true
   }
-  finally { accessReady.value = true }
 }
+
 const timeoutMilliseconds = () => Math.max(5, Number(idleTimeoutSeconds.value) || 30) * 1000
+
 function leaveInactiveProfile() {
   if (Date.now() - lastActivityAt < timeoutMilliseconds()) return scheduleIdleTimeout()
   token.value = ''
   void router.replace('/checkout')
 }
+
 function scheduleIdleTimeout() {
   window.clearTimeout(idleTimer)
   const remaining = Math.max(0, timeoutMilliseconds() - (Date.now() - lastActivityAt))
   idleTimer = window.setTimeout(leaveInactiveProfile, remaining)
 }
-function recordActivity() { lastActivityAt = Date.now(); scheduleIdleTimeout() }
-function checkAfterVisibilityChange() { if (!document.hidden) leaveInactiveProfile() }
+
+function recordActivity() {
+  lastActivityAt = Date.now()
+  scheduleIdleTimeout()
+}
+
+function checkAfterVisibilityChange() {
+  if (!document.hidden) leaveInactiveProfile()
+}
+
 async function refreshIdleSettings() {
   try {
     const status = await api('/status')
     idleTimeoutSeconds.value = Number(status.kioskTimeoutSeconds) || 30
     scheduleIdleTimeout()
-  } catch (exception) { error.value = exception.message }
+  } catch (exception) {
+    error.value = exception.message
+  }
 }
-async function unlock() { loading.value = true; error.value = ''; try { const result = await api(`/users/${userId}/unlock`, { method: 'POST', body: { pin: pin.value } }); token.value = result.token; await load() } catch (exception) { if (exception.status !== 401 || !(await redirectIfFamilySessionExpired())) error.value = exception.message } finally { loading.value = false } }
+
+async function unlock() {
+  loading.value = true
+  error.value = ''
+  try {
+    const result = await api(`/users/${userId}/unlock`, { method: 'POST', body: { pin: pin.value } })
+    token.value = result.token
+    pin.value = ''
+    await load()
+  } catch (exception) {
+    if (exception.status !== 401 || !(await redirectIfFamilySessionExpired())) {
+      error.value = exception.message
+      pin.value = ''
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
 async function act(path, body, success, method = 'POST') {
   loading.value = true
   error.value = ''
   try {
     await userApi(userId, token.value, path, { method, body })
     message.value = success
-    selectedItem.value = ''
     await load()
   } catch (exception) {
     if (exception.status === 401) {
@@ -215,201 +338,208 @@ async function act(path, body, success, method = 'POST') {
       token.value = ''
     }
     error.value = exception.message
-  } finally { loading.value = false }
+  } finally {
+    loading.value = false
+  }
 }
-const checkout = () => act('/checkout', { itemId: selectedItem.value }, 'Item checked out.')
-const checkin = () => act('/checkin', {}, 'Item checked in. Thank you!')
-const completeChore = (chore) => act(`/chores/${chore.id}/complete`, {}, `“${chore.title}” was sent for approval.`)
-const undoChoreSubmission = (chore) => act(`/chores/${chore.id}/complete`, undefined, `“${chore.title}” is available to submit again.`, 'DELETE')
-const selectItem = (itemId) => { if (!state.checkoutBlocked) selectedItem.value = itemId }
-const onChanged = () => { if (token.value) load(); else prepareAccess(); refreshIdleSettings() }
+
+const checkout = (itemId) => act('/checkout', { itemId }, 'Item checked out.')
+const checkin = () => act('/checkin', {}, 'Item returned.')
+const completeChore = (chore) => act(`/chores/${chore.id}/complete`, {}, `“${chore.title}” submitted for parent approval.`)
+const undoChoreSubmission = (chore) => act(`/chores/${chore.id}/complete`, undefined, `“${chore.title}” submission undone.`, 'DELETE')
+
+const onChanged = () => {
+  if (token.value) load()
+  else prepareAccess()
+  refreshIdleSettings()
+}
+
+const onTick = (publicState) => {
+  if (!state.user || !Array.isArray(publicState?.users)) return
+  const updated = publicState.users.find((u) => u.id === state.user.id)
+  if (updated) state.user.timeRemainingSeconds = updated.timeRemainingSeconds
+}
+
 onMounted(async () => {
   lastActivityAt = Date.now()
   for (const event of activityEvents) window.addEventListener(event, recordActivity, { passive: true })
+  window.addEventListener('keydown', handleKeydown)
   document.addEventListener('visibilitychange', checkAfterVisibilityChange)
   scheduleIdleTimeout()
   await Promise.all([refreshIdleSettings(), prepareAccess()])
   socket.on('state:changed', onChanged)
+  socket.on('checkout:update', onTick)
 })
+
 onBeforeUnmount(() => {
   window.clearTimeout(idleTimer)
   for (const event of activityEvents) window.removeEventListener(event, recordActivity)
+  window.removeEventListener('keydown', handleKeydown)
   document.removeEventListener('visibilitychange', checkAfterVisibilityChange)
   socket.off('state:changed', onChanged)
+  socket.off('checkout:update', onTick)
 })
 </script>
 
 <style scoped>
-.user-page-header {
-  align-items: flex-end;
+.user-page {
+  max-width: 740px;
+  margin: 0 auto;
 }
 
-.pin-card,
-.user-panel {
-  overflow: hidden;
+.loading-note {
+  text-align: center;
+  color: var(--text-secondary);
 }
 
-.pin-card-body,
-.user-panel-body {
-  padding: 32px;
+.pin-card {
+  max-width: 400px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pin-display {
+  height: 52px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pin-display--error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.pin-dots {
+  display: inline-flex;
+  gap: 10px;
+}
+
+.pin-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--text);
 }
 
 .pin-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   gap: 10px;
 }
 
-.pin-grid .v-btn {
-  width: 100% !important;
-  min-width: 0 !important;
-  height: 64px !important;
-  font-size: 1.1rem;
+.pin-key {
+  height: 58px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 1.3rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 
-.pin-grid .v-btn--icon {
-  border-radius: 12px !important;
+.pin-key:hover {
+  background: var(--surface-subtle);
 }
 
-.user-panel-actions {
-  min-height: 0;
-  padding: 0 32px 32px;
+.pin-key--alt {
+  font-size: 0.94rem;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
 }
 
-.user-checkout-summary {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 20px;
-}
-
-.user-checkout-copy {
-  min-width: 0;
-}
-
-.user-checkout-title {
-  font-size: clamp(1.5rem, 4vw, 2rem);
-  font-weight: 750;
-  line-height: 1.15;
-  overflow-wrap: anywhere;
-}
-
-.user-checkout-copy p {
-  margin-top: 6px;
-  overflow-wrap: anywhere;
-}
-
-.user-checkout-time {
-  min-width: max-content;
-  text-align: right;
-}
-
-.user-checkout-time > span {
-  display: block;
-  margin-bottom: 2px;
-}
-
-.available-item-label {
-  min-width: 0;
-  padding-block: 4px;
-  overflow-wrap: anywhere;
-}
-
-.available-item-heading {
+.profile-stack {
   display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-hover);
+}
+
+.list-row__copy {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.list-row__title {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.list-row__sub {
+  margin-top: 2px;
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+}
+
+.list-row__action {
+  display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 2px;
 }
 
-.selection-card {
-  background: rgba(var(--v-theme-primary), .025);
-  transition: border-color .18s ease, background-color .18s ease;
-}
-
-.selection-card--selected,
-.selection-card:focus-within {
-  background: rgba(var(--v-theme-primary), .08);
-  border-color: rgb(var(--v-theme-primary)) !important;
-}
-
-.chore-list {
-  display: grid;
-  gap: 10px;
-}
-
-.chore-list-item {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+.checkout-box {
+  display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid rgba(var(--v-theme-on-surface), .1);
-  border-radius: 16px;
-  background: rgba(var(--v-theme-secondary), .035);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  margin-bottom: 16px;
 }
 
-.chore-copy {
-  min-width: 0;
+.checkout-box__name {
+  font-size: 1.25rem;
+  font-weight: 700;
 }
 
-.chore-copy h3 {
-  font-size: 1rem;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
+.checkout-box__desc {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
 }
 
-.chore-copy p {
-  margin: 3px 0 0;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
+.checkout-box__timer {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
 }
 
-.chore-action {
-  justify-self: end;
-}
-
-@media (max-width: 599px) {
-  .user-page-header {
-    align-items: flex-start;
-  }
-
-  .pin-card-body,
-  .user-panel-body {
-    padding: 24px;
-  }
-
-  .user-panel-actions {
-    padding: 0 24px 24px;
-  }
-
-  .user-panel-actions .v-btn {
-    width: 100%;
-  }
-
-  .user-checkout-summary {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 14px;
-  }
-
-  .user-checkout-time {
-    display: flex;
-    grid-column: 1 / -1;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 16px;
-    min-width: 0;
-    padding-top: 16px;
-    border-top: 1px solid rgba(var(--v-theme-on-surface), .1);
-    text-align: left;
-  }
-
-  .user-checkout-time > span {
-    margin-bottom: 0;
-  }
-
-  .chore-list-item { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-  .chore-action { grid-column: 2; justify-self: start; }
+.checkout-box__timer strong {
+  font-size: 1.5rem;
 }
 </style>
