@@ -7,13 +7,14 @@
       <div class="block-head">
         <div>
           <h1>People</h1>
-          <p class="muted">Add household members. PINs are optional, and checkout/disabled switches save right away.</p>
+          <p class="muted">PINs are optional and can contain up to 20 digits. Checkout and disabled switches save right away.</p>
         </div>
       </div>
 
       <form class="quick-add" @submit.prevent="createUserNow">
         <input
           id="new-user-name"
+          aria-label="Person’s name"
           v-model="newUser.name"
           type="text"
           class="input"
@@ -22,6 +23,9 @@
         />
         <input
           id="new-user-pin"
+          aria-label="PIN (optional)"
+          pattern="[0-9]{0,20}"
+          title="Use up to 20 digits."
           v-model="newUser.pin"
           type="password"
           inputmode="numeric"
@@ -350,7 +354,10 @@
         <div class="block-head">
           <div>
             <h2 class="section-title">Daily timed-device allowance</h2>
-            <p class="field-hint">Minutes reset at midnight in your selected time zone.</p>
+            <p class="field-hint">
+              Allowances reset at midnight in your selected time zone. To apply a new limit to someone today,
+              choose <strong>Default</strong> on their Overview card. This replaces their remaining time.
+            </p>
           </div>
           <div class="quick-copy">
             <button type="button" class="btn btn-ghost btn-sm" @click="copyMondayToWeekdays">Copy Mon to Mon–Fri</button>
@@ -469,7 +476,7 @@
     <section v-if="tab === 'data'" class="backup-grid">
       <div class="card card-pad stack">
         <h2 class="section-title">Download backup</h2>
-        <p class="muted">Export all settings, people, items, active checkouts, chores, and activity as one JSON file.</p>
+        <p class="muted">Download household settings, people, items, checkouts, chores, and activity. Keep the file private. It contains member PIN hashes.</p>
         <div>
           <a href="/api/admin/export" class="btn btn-primary">Download JSON backup</a>
         </div>
@@ -477,23 +484,25 @@
 
       <div class="card card-pad stack">
         <h2 class="section-title">Restore backup</h2>
-        <p class="muted">Replaces current data with a saved Routioneer JSON backup. Your current admin password stays valid.</p>
+        <p class="muted">Restore a Routioneer JSON backup up to 16 MiB. Your current admin and family board passwords stay in place.</p>
+        <label for="backup-file" class="field-label">JSON backup</label>
         <input
+          id="backup-file"
           ref="backupInput"
           type="file"
           accept="application/json,.json"
           class="input"
-          :disabled="saving || hasEntryOperations"
+          :disabled="saving || hasEntryOperations || readingBackup"
           @change="onFileSelect"
         />
         <div>
           <button
             type="button"
             class="btn btn-danger-soft"
-            :disabled="!backupFile || saving || hasEntryOperations || savingDarkMode"
-            @click="restoreDialog = true"
+            :disabled="!backupFile || readingBackup || saving || hasEntryOperations || savingDarkMode"
+            @click="previewRestore"
           >
-            {{ saving ? 'Restoring…' : 'Restore backup' }}
+            {{ readingBackup ? 'Reading…' : saving ? 'Restoring…' : 'Preview backup' }}
           </button>
         </div>
       </div>
@@ -514,21 +523,37 @@
     </div>
 
     <!-- Restore backup confirmation modal -->
-    <div v-if="restoreDialog" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="restore-modal-title" @click.self="closeRestoreDialog">
-      <div class="modal-panel">
-        <h2 id="restore-modal-title" class="modal-title">Restore this backup?</h2>
-        <p class="muted">
-          Restoring <strong>{{ backupFile?.name }}</strong> will replace all current people, items, chores, checkouts, and settings.
-          A copy of the current database will be saved to <code>db.json.bak</code> first, and your current admin password will stay valid.
-        </p>
-        <div class="modal-foot">
-          <button type="button" class="btn btn-ghost" :disabled="saving" @click="closeRestoreDialog">Cancel</button>
-          <button type="button" class="btn btn-danger" :disabled="saving" @click="restore">
-            {{ saving ? 'Restoring…' : 'Replace current data' }}
-          </button>
-        </div>
+    <dialog v-if="restorePreview" ref="restoreDialog" class="modal-panel restore-panel" aria-labelledby="restore-modal-title" @cancel.prevent="closeRestoreDialog">
+      <h2 id="restore-modal-title" class="modal-title">Restore this backup?</h2>
+      <p class="muted">
+        <strong>{{ backupFile.name }}</strong> will replace the data and settings for <strong>{{ restorePreview.current.name }}</strong>
+        with those from <strong>{{ restorePreview.name }}</strong>.
+      </p>
+      <table class="restore-counts">
+        <thead>
+          <tr><th scope="col">Records</th><th scope="col">Current</th><th scope="col">Backup</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">People</th><td>{{ restorePreview.current.people }}</td><td>{{ restorePreview.people }}</td></tr>
+          <tr><th scope="row">Items</th><td>{{ restorePreview.current.items }}</td><td>{{ restorePreview.items }}</td></tr>
+          <tr><th scope="row">Chores</th><td>{{ restorePreview.current.chores }}</td><td>{{ restorePreview.chores }}</td></tr>
+          <tr><th scope="row">Checkouts</th><td>{{ restorePreview.current.checkouts }}</td><td>{{ restorePreview.checkouts }}</td></tr>
+        </tbody>
+      </table>
+      <p v-if="!restorePreview.people && restorePreview.current.people" class="alert alert-warn">
+        This backup has no people. Restoring it will remove all current profiles.
+      </p>
+      <p class="muted">
+        The app will save a copy of your current data to <code>db.json.bak</code> first.
+        Your admin and family board passwords will stay in place.
+      </p>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost" autofocus :disabled="saving" @click="closeRestoreDialog">Cancel</button>
+        <button type="button" class="btn btn-danger" :disabled="saving" @click="restore">
+          {{ saving ? 'Restoring…' : 'Replace current data' }}
+        </button>
       </div>
-    </div>
+    </dialog>
 
     <!-- Toasts -->
     <div v-if="toasts.length" class="toast-stack" role="status" aria-live="polite">
@@ -545,10 +570,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AdminNav from '../components/AdminNav.vue'
 import { api } from '../lib/api.js'
+import { readBackupPreview } from '../lib/backup.js'
+import { timeZoneOptions } from '../lib/format.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -564,10 +591,11 @@ const saving = ref(false)
 const savingDarkMode = ref(false)
 const backupFile = ref(null)
 const backupInput = ref(null)
-const restoreDialog = ref(false)
+const readingBackup = ref(false)
+const restorePreview = shallowRef(null)
+const restoreDialog = ref(null)
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const guessedZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-const timeZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [guessedZone, 'UTC']
 
 const settings = reactive({
   applicationName: '',
@@ -582,6 +610,7 @@ const settings = reactive({
   dailyTimeMinutes: Object.fromEntries(weekdays.map((day) => [day, 0]))
 })
 
+const timeZones = computed(() => timeZoneOptions(settings.timeZone))
 const users = ref([])
 const items = ref([])
 const chores = ref([])
@@ -829,7 +858,9 @@ function closeDeleteDialog() {
 }
 
 function closeRestoreDialog() {
-  if (!saving.value) restoreDialog.value = false
+  if (saving.value) return
+  restoreDialog.value?.close()
+  restorePreview.value = null
 }
 
 async function confirmRemove() {
@@ -897,28 +928,49 @@ async function saveSettings() {
 }
 
 function onFileSelect(event) {
+  closeRestoreDialog()
   backupFile.value = event.target.files?.[0] || null
 }
 
-async function restore() {
-  if (!backupFile.value || hasEntryOperations.value || savingDarkMode.value) return
-  let parsed
+async function previewRestore() {
+  const file = backupFile.value
+  if (!file || readingBackup.value || saving.value) return
+  readingBackup.value = true
   try {
-    parsed = JSON.parse(await backupFile.value.text())
-  } catch {
-    showToast('That file is not valid JSON.', 'error')
-    restoreDialog.value = false
-    return
+    const preview = await readBackupPreview(file)
+    const state = await api('/admin/state')
+    if (backupFile.value !== file || tab.value !== 'data') return
+    const current = {
+      name: state.settings.applicationName,
+      people: state.users.length,
+      items: state.items.length,
+      chores: state.chores.length,
+      checkouts: state.users.filter((user) => user.checkout).length,
+    }
+    restorePreview.value = { ...preview, current }
+    await nextTick()
+    restoreDialog.value?.showModal()
+  } catch (exception) {
+    showToast(exception.message, 'error')
+  } finally {
+    readingBackup.value = false
   }
+}
+
+async function restore() {
+  if (!restorePreview.value || saving.value || hasEntryOperations.value || savingDarkMode.value) return
   saving.value = true
   try {
-    await api('/admin/import', { method: 'POST', body: parsed })
+    await api('/admin/import', { method: 'POST', body: restorePreview.value.data })
+    restoreDialog.value?.close()
+    restorePreview.value = null
     backupFile.value = null
     if (backupInput.value) backupInput.value.value = ''
-    restoreDialog.value = false
     await load()
     showToast('Backup restored.')
   } catch (exception) {
+    restoreDialog.value?.close()
+    restorePreview.value = null
     showToast(exception.message, 'error')
   } finally {
     saving.value = false
@@ -927,7 +979,7 @@ async function restore() {
 
 function handleKeydown(event) {
   if (event.key !== 'Escape') return
-  if (restoreDialog.value) closeRestoreDialog()
+  if (restorePreview.value) closeRestoreDialog()
   else if (deleteTarget.value) closeDeleteDialog()
 }
 
@@ -1123,9 +1175,44 @@ onBeforeUnmount(() => {
 
 .modal-foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
+}
+
+.restore-panel {
+  width: calc(100% - 32px);
+  margin: auto;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.restore-panel::backdrop {
+  background: rgba(20, 18, 16, 0.5);
+}
+
+.restore-counts {
+  width: 100%;
+  margin: 16px 0;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.restore-counts :is(th, td) {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--border);
+  text-align: inherit;
+}
+
+.restore-counts th:first-child {
+  text-align: left;
+}
+
+.restore-counts tbody th {
+  font-weight: 500;
 }
 
 @media (max-width: 720px) {

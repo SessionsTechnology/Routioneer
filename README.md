@@ -101,7 +101,9 @@ Legacy plaintext passwords and PINs are converted to salted scrypt hashes during
 
 ## Backup and recovery
 
-Use **Parent admin → Backup** to download a complete JSON backup. Restoring a backup first copies the current database to `db.json.bak`. JSON backups omit the admin password hash, family board password hash, and session secrets, while retaining salted user PIN hashes so member PINs survive restore—store backups privately. Keep external copies of important backups; the `.bak` file only protects the most recent migration or restore operation.
+Use **Parent admin → Backup** to download your household data as JSON. Store this file privately because it includes salted member PIN hashes. It omits the admin and family board password hashes and session secrets. Restoring keeps the current installation’s admin and family board passwords.
+
+The app accepts Routioneer version 2 exports and original ExpressACC database files up to 16 MiB. Allow that request size on your reverse proxy if needed. A restore validates the file and saves the current database to `db.json.bak` before replacing it. Keep separate copies because the next restore or migration can overwrite that recovery file. For larger installations, machine moves, or rollbacks, [archive the complete data volume](docs/CONTAINERS.md#back-up-the-complete-data-volume).
 
 If the admin password is lost, choose **Forgot admin password?** on the admin sign-in screen and send a recovery code to the Docker logs. View it from the Docker host with:
 

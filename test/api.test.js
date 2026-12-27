@@ -6,6 +6,23 @@ import test from 'node:test'
 import { io as createSocketClient } from 'socket.io-client'
 import { createApplication } from '../index.js'
 
+test('the HTTP kiosk loads local assets and trusted HTTPS deployments retain request upgrades', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-headers-'))
+  const application = await createApplication({ databaseFile: join(directory, 'db.json'), trustProxy: 1 })
+  t.after(async () => {
+    await application.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  await new Promise((resolve) => application.server.listen(0, '127.0.0.1', resolve))
+  const url = 'http://127.0.0.1:' + application.server.address().port + '/api/health'
+  const http = (await fetch(url)).headers.get('content-security-policy')
+  const https = (await fetch(url, { headers: { 'X-Forwarded-Proto': 'https' } })).headers.get('content-security-policy')
+  assert.match(http, /script-src 'self'/)
+  assert.doesNotMatch(http, /upgrade-insecure-requests/)
+  assert.match(https, /upgrade-insecure-requests/)
+  assert.deepEqual(https.split(';').filter((part) => part !== 'upgrade-insecure-requests'), http.split(';'))
+})
+
 test('HTTP setup and admin authentication protect private state', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'routioneer-api-'))
   const publicPath = join(directory, 'dist')
@@ -384,4 +401,62 @@ test('family logout revokes that session across HTTP and WebSockets without affe
   await locked
   assert.equal((await fetch(`${base}/state`, { headers: { cookie: deviceACookie } })).status, 401)
   assert.equal((await fetch(`${base}/state`, { headers: { cookie: deviceBCookie } })).status, 200)
+})
+
+function nextEvent(socket, event) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Missing ' + event)), 5000)
+    socket.once(event, (data) => { clearTimeout(timeout); resolve(data) })
+  })
+}
+
+async function timerFixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-timers-'))
+  const application = await createApplication({ databaseFile: join(directory, 'db.json') })
+  const { service, server } = application
+  const clients = []
+  t.after(async () => {
+    for (const client of clients) client.close()
+    await application.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const user = await service.createUser({ name: 'Alex' })
+  const item = await service.createItem({ name: 'Tablet', isTimed: true })
+  await service.setTime(user.id, 900)
+  await service.checkout(user.id, item.id)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const connect = (auth = {}) => {
+    const socket = createSocketClient(`http://127.0.0.1:${server.address().port}`, { transports: ['websocket'], auth })
+    clients.push(socket)
+    return socket
+  }
+  return { connect, item, database: application.database }
+}
+
+test('midnight rollover refreshes open profiles and the full board', async (t) => {
+  const { database, connect, item } = await timerFixture(t)
+  const client = connect({ timerTicks: true })
+  const initial = await nextEvent(client, 'checkout:update')
+  assert.equal(initial.users[0].checkout.item.id, item.id)
+  const changed = nextEvent(client, 'state:changed')
+  const updated = nextEvent(client, 'checkout:update')
+  await database.transaction((data) => { data.users[0].timeDate = '2000-01-01' })
+  const [, state] = await Promise.all([changed, updated])
+  assert.equal(state.users[0].checkout, null)
+  assert.equal(state.users[0].timeRemainingSeconds, 0)
+})
+
+test('timer-only updates preserve the full snapshot for older screens', async (t) => {
+  const { connect } = await timerFixture(t)
+  const client = connect({ timerTicks: true })
+  const legacy = connect()
+  const [initial] = await Promise.all([nextEvent(client, 'checkout:update'), nextEvent(legacy, 'checkout:update')])
+  let snapshots = 0
+  client.on('checkout:update', () => snapshots++)
+  const [ticks, full] = await Promise.all([nextEvent(client, 'checkout:tick'), nextEvent(legacy, 'checkout:update')])
+  assert.equal(snapshots, 0)
+  assert.equal(ticks.length, 1)
+  assert.deepEqual(Object.keys(ticks[0]).sort(), ['checkoutId', 'timeRemainingSeconds'])
+  assert.equal(ticks[0].checkoutId, initial.users[0].checkout.id)
+  assert.ok(Math.abs(ticks[0].timeRemainingSeconds - full.users[0].timeRemainingSeconds) <= 1)
 })

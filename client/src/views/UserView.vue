@@ -28,7 +28,7 @@
 
       <div class="pin-display" :class="{ 'pin-display--error': Boolean(error) }">
         <span v-if="!pin.length" class="subtle">Enter PIN</span>
-        <span v-else class="pin-dots" aria-label="Entered PIN">
+        <span v-else class="pin-dots" role="img" :aria-label="`${pin.length} digits entered`">
           <span v-for="idx in pin.length" :key="idx" class="pin-dot" />
         </span>
       </div>
@@ -147,7 +147,7 @@
           </div>
 
           <div v-if="state.checkoutBlocked" class="alert alert-warn">
-            Finish and get parent approval for {{ requiredChoresRemaining }} required {{ requiredChoresRemaining === 1 ? 'chore' : 'chores' }} above before borrowing an item.
+            {{ checkoutHint }}
           </div>
 
           <div v-if="state.availableItems.length" class="list-stack">
@@ -186,6 +186,7 @@ import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import { api, userApi } from '../lib/api.js'
 import { formatDuration } from '../lib/format.js'
+import { useTimerTicks } from '../lib/timers.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -200,13 +201,23 @@ const message = ref('')
 const accessReady = ref(false)
 const idleTimeoutSeconds = ref(30)
 const state = reactive({ user: null, availableItems: [], chores: [], checkoutBlocked: false })
+useTimerTicks(socket, () => [state.user])
 const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll']
 let idleTimer
+let disposed = false
 let lastActivityAt = Date.now()
 
 const requiredChoresRemaining = computed(() =>
   state.chores.filter((chore) => chore.requiredForCheckout && chore.completionStatus !== 'approved').length
 )
+
+const checkoutHint = computed(() => {
+  const pending = state.chores.filter((chore) => chore.requiredForCheckout && chore.completionStatus === 'pending').length
+  const remaining = requiredChoresRemaining.value - pending
+  if (!remaining) return 'All chores submitted. You can borrow an item once they’re approved.'
+  const todo = `Finish ${remaining} more ${remaining === 1 ? 'chore' : 'chores'} before checkout.`
+  return pending ? `${todo} ${pending} awaiting approval.` : `${todo} A parent must approve them first.`
+})
 
 function appendDigit(d) {
   if (pin.value.length >= 20) return
@@ -286,6 +297,7 @@ function leaveInactiveProfile() {
 }
 
 function scheduleIdleTimeout() {
+  if (disposed) return
   window.clearTimeout(idleTimer)
   const remaining = Math.max(0, timeoutMilliseconds() - (Date.now() - lastActivityAt))
   idleTimer = window.setTimeout(leaveInactiveProfile, remaining)
@@ -352,6 +364,7 @@ const completeChore = (chore) => act(`/chores/${chore.id}/complete`, {}, `“${c
 const undoChoreSubmission = (chore) => act(`/chores/${chore.id}/complete`, undefined, `“${chore.title}” submission undone.`, 'DELETE')
 
 const onChanged = () => {
+  if (!accessReady.value) return
   if (token.value) load()
   else prepareAccess()
   refreshIdleSettings()
@@ -382,16 +395,19 @@ onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
   document.addEventListener('visibilitychange', checkAfterVisibilityChange)
   scheduleIdleTimeout()
-  await Promise.all([refreshIdleSettings(), prepareAccess()])
+  socket.on('connect', onChanged)
   socket.on('state:changed', onChanged)
   socket.on('checkout:update', onTick)
+  await Promise.all([refreshIdleSettings(), prepareAccess()])
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.clearTimeout(idleTimer)
   for (const event of activityEvents) window.removeEventListener(event, recordActivity)
   window.removeEventListener('keydown', handleKeydown)
   document.removeEventListener('visibilitychange', checkAfterVisibilityChange)
+  socket.off('connect', onChanged)
   socket.off('state:changed', onChanged)
   socket.off('checkout:update', onTick)
 })
@@ -433,12 +449,13 @@ onBeforeUnmount(() => {
 
 .pin-dots {
   display: inline-flex;
-  gap: 10px;
+  max-width: calc(100% - 20px);
+  gap: clamp(4px, 1.2vw, 7px);
 }
 
 .pin-dot {
   width: 11px;
-  height: 11px;
+  aspect-ratio: 1;
   border-radius: 50%;
   background: var(--text);
 }
@@ -467,6 +484,21 @@ onBeforeUnmount(() => {
   font-size: 0.94rem;
   color: var(--text-secondary);
   background: var(--surface-subtle);
+}
+
+@media (max-height: 700px) and (max-width: 480px) {
+  .pin-card {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .pin-key {
+    height: 46px;
+  }
+
+  .pin-display {
+    height: 42px;
+  }
 }
 
 .profile-stack {

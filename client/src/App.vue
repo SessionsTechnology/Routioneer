@@ -76,7 +76,10 @@ async function bootstrap() {
   }
 }
 
-const onConnect = () => { connected.value = true }
+const onConnect = () => {
+  connected.value = true
+  if (ready.value) void onChanged()
+}
 const onDisconnect = () => { connected.value = false }
 const onChanged = async () => {
   applyStatus(await api('/status'))

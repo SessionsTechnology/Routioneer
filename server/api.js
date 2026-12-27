@@ -1,4 +1,4 @@
-import { Router } from 'express'
+import { json, Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
 import { createRecoveryCode, createToken, readCookie, recoveryCodeDigest, recoveryCodeMatches, verifyToken } from './auth.js'
@@ -23,7 +23,11 @@ const settingsSchema = nonEmptyPatch(z.object({
   kioskTimeoutSeconds: z.coerce.number().int().min(5).max(3600),
   dailyTimeMinutes: dailyTime,
 }))
-const userSchema = z.object({ name: z.string().trim().min(1).max(80), pin: z.string().max(20).optional(), clearPin: z.boolean().optional(), disabled: z.boolean().optional(), checkoutEnabled: z.boolean().optional() })
+const userSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  pin: z.string().regex(/^[0-9]{0,20}$/, 'Use up to 20 digits for a PIN.').optional(),
+  clearPin: z.boolean().optional(), disabled: z.boolean().optional(), checkoutEnabled: z.boolean().optional(),
+})
 const itemSchema = z.object({ name: z.string().trim().min(1).max(80), description: z.string().max(500).optional(), isTimed: z.boolean().optional(), disabled: z.boolean().optional(), assignedUserIds: z.array(id).max(100).optional() })
 const choreSchema = z.object({ title: z.string().trim().min(1).max(120), description: z.string().max(500).optional(), rewardMinutes: z.coerce.number().int().min(0).max(1440), recurrence: z.enum(['once', 'daily', 'weekly']), assignedUserIds: z.array(id).max(100).optional(), disabled: z.boolean().optional() })
 const usersSchema = z.array(userSchema.extend({ id: id.optional() })).max(100)
@@ -74,6 +78,11 @@ function getBearer(request) {
 export function createApiRouter({ service, notify, sessionRevoker, recoveryLogger = console.warn }) {
   const router = Router()
   const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false })
+  const profileLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    message: { error: 'Too many unsuccessful profile attempts. Please try again later.' },
+  })
   const recoveryRequestLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false })
   const recoveryLifetimeMs = 10 * 60 * 1000
   let pendingRecovery = null
@@ -100,6 +109,11 @@ export function createApiRouter({ service, notify, sessionRevoker, recoveryLogge
     notify(meta)
     if (!response.headersSent) response.json(result)
   })
+
+  // Only an authenticated restore needs to accept more than one collection at a time.
+  router.post('/admin/import', requireAdmin, json({ limit: '16mb' }),
+    changed(async (request) => service.importData(request.body), { publicStatusChanged: true }))
+  router.use(json({ limit: '2mb' }))
 
   router.get('/health', (_request, response) => response.json({ ok: true }))
   router.get('/status', (_request, response) => response.json(service.status()))
@@ -209,9 +223,8 @@ export function createApiRouter({ service, notify, sessionRevoker, recoveryLogge
     response.setHeader('Content-Disposition', `attachment; filename="routioneer-backup-${new Date().toISOString().slice(0, 10)}.json"`)
     response.json(service.exportData())
   })
-  router.post('/admin/import', requireAdmin, changed(async (request) => service.importData(request.body), { publicStatusChanged: true }))
 
-  router.post('/users/:userId/unlock', requireFamily, loginLimiter, asyncRoute(async (request, response) => {
+  router.post('/users/:userId/unlock', requireFamily, profileLimiter, asyncRoute(async (request, response) => {
     const pin = z.object({ pin: z.string().max(20).default('') }).parse(request.body).pin
     const user = await service.unlockUser(request.params.userId, pin)
     response.json({ token: createToken({ scope: 'user', userId: user.id }, service.settings.sessionSecret, 15 * 60) })
@@ -226,7 +239,11 @@ export function createApiRouter({ service, notify, sessionRevoker, recoveryLogge
   router.delete('/users/:userId/chores/:choreId/complete', requireFamily, requireUser, changed(async (request) => service.undoChoreSubmission(request.params.userId, request.params.choreId)))
 
   router.use((_request, _response, next) => next(new AppError(404, 'API endpoint not found.')))
-  router.use((error, _request, response, _next) => {
+  router.use((error, request, response, _next) => {
+    if (error.type === 'entity.too.large') return response.status(413).json({
+      error: request.path === '/admin/import' ? 'This backup exceeds the 16 MiB restore limit.' : 'This request exceeds the 2 MiB limit.',
+    })
+    if (error.type === 'entity.parse.failed') return response.status(400).json({ error: 'The request contains invalid JSON.' })
     if (error instanceof z.ZodError) return response.status(400).json({ error: error.issues[0]?.message || 'Invalid request.' })
     const status = error.status || 500
     if (status >= 500) console.error(error)

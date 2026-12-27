@@ -57,13 +57,14 @@
 import { inject, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api.js'
+import { timeZoneOptions } from '../lib/format.js'
 
 const socket = inject('socket')
 const router = useRouter()
 const loading = ref(false)
 const error = ref('')
 const guessedZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-const timeZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [guessedZone, 'UTC']
+const timeZones = timeZoneOptions(guessedZone)
 const form = reactive({ applicationName: 'My Household', password: '', timeZone: guessedZone })
 
 async function submit() {

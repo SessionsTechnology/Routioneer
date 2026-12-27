@@ -470,3 +470,124 @@ test('old resolved daily completions are pruned while pending and one-time compl
   assert.equal(ids.includes('old-daily'), false)
   assert.equal(ids.includes('old-once'), true)
 })
+
+test('unknown, incomplete, and inconsistent backups leave both files untouched', async (t) => {
+  const { service, database } = await fixture(t)
+  await service.importData(service.exportData())
+  const current = await readFile(database.file)
+  const backup = await readFile(database.file + '.bak')
+  const data = service.exportData()
+  const checkout = { id: 'c', userId: data.users[0].id, itemId: data.items[0].id, checkedOutAt: new Date().toISOString(), remainingAtCheckout: 20 }
+  for (const invalid of [
+    { settings: {} },
+    { adminSettings: {} },
+    { ...data, meta: { version: 3 } },
+    { ...data, meta: undefined },
+    { ...data, activity: undefined },
+    { ...data, items: [...data.items, ...data.items] },
+    { ...data, checkouts: [{ ...checkout, itemId: 'unknown' }] },
+    { ...data, checkouts: [checkout, { ...checkout, id: 'd' }] },
+    { ...data, choreCompletions: [{ id: 'chore' }] },
+  ]) {
+    await assert.rejects(service.importData(invalid), { status: 400 })
+  }
+  assert.deepEqual(service.exportData(), data)
+  assert.deepEqual(await readFile(database.file), current)
+  assert.deepEqual(await readFile(database.file + '.bak'), backup)
+})
+
+test('a legacy restore keeps local setup and backs up the last queued change', async (t) => {
+  const { service, database } = await fixture(t)
+  const legacy = {
+    adminSettings: { applicationName: 'My Group', timeSettings: [] },
+    users: [{ id: 1, userName: 'Taylor' }],
+    items: [{ id: 2, itemName: 'Book' }],
+    userItemAssociations: [{ id: 3, userId: 1, itemId: 2 }],
+  }
+  const change = database.transaction((data) => {
+    data.settings.applicationName = 'Immediately before restore'
+    data.settings.familySessionSecret = 'local-session'
+  })
+  const restore = service.importData(legacy)
+  const [, result] = await Promise.all([change, restore])
+  assert.equal(result.settings.applicationName, 'My Group')
+  assert.equal(result.users[0].checkout.item.name, 'Book')
+  assert.equal(result.settings.isSetup, true)
+  assert.equal(database.read().settings.familySessionSecret, 'local-session')
+  assert.equal(await service.verifyAdmin('password123'), true)
+  const backup = JSON.parse(await readFile(database.file + '.bak', 'utf8'))
+  assert.equal(backup.settings.applicationName, 'Immediately before restore')
+})
+
+test('startup never migrates a newer schema as if it were ExpressACC', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-future-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'db.json')
+  const serialized = JSON.stringify({ meta: { version: 3 }, settings: { applicationName: 'Future' } })
+  await writeFile(file, serialized)
+  await assert.rejects(createDatabase(file), /Unrecognized/)
+  assert.equal(await readFile(file, 'utf8'), serialized)
+})
+
+test('the admin queue and latest decision include a submission behind 200 newer records', async (t) => {
+  const { database, service, user } = await fixture(t)
+  const chores = await service.saveChores(Array.from({ length: 201 }, (_, i) => ({
+    title: 'Chore ' + i, recurrence: 'daily', rewardMinutes: 0,
+  })))
+  const first = await service.completeChore(user.id, chores[0].id)
+  const submittedAt = new Date(Date.now() - 2000).toISOString()
+  const reviewedAt = new Date(Date.now() - 1000).toISOString()
+  await database.transaction((data) => {
+    data.choreCompletions[0].submittedAt = new Date(Date.now() - 3000).toISOString()
+    data.choreCompletions.unshift(...chores.slice(1).map((chore) => ({
+      ...first, id: chore.id, choreId: chore.id, status: 'approved', submittedAt, reviewedAt,
+    })))
+  })
+  const admin = await service.getAdminState()
+  assert.deepEqual(admin.completions.filter((entry) => entry.status === 'pending').map((entry) => entry.id), [first.id])
+  assert.equal(admin.users[0].pendingChoreCount, 1)
+  assert.equal((await service.getUserState(user.id)).checkoutBlocked, true)
+  await service.reviewCompletion(first.id, 'approved')
+  const reviewed = await service.getAdminState()
+  assert.equal(reviewed.completions.length, 200)
+  assert.equal(reviewed.completions[0].id, first.id)
+  assert.equal((await service.getUserState(user.id)).checkoutBlocked, false)
+})
+
+test('history cleanup keeps all current approvals beyond the history cap', async (t) => {
+  const { database, service } = await fixture(t)
+  const users = await service.saveUsers(Array.from({ length: 25 }, (_, i) => ({ name: 'Member ' + i })))
+  const chores = await service.saveChores(Array.from({ length: 41 }, (_, i) => ({
+    title: 'Task ' + i, recurrence: i === 40 ? 'weekly' : 'daily', rewardMinutes: 5,
+  })))
+  const daily = await service.completeChore(users[0].id, chores[0].id)
+  const weekly = await service.completeChore(users[0].id, chores.at(-1).id)
+  await database.transaction((data) => {
+    data.choreCompletions = users.flatMap((user) => chores.map((chore) => ({
+      id: user.id + '-' + chore.id, userId: user.id, choreId: chore.id,
+      periodKey: chore.recurrence === 'weekly' ? weekly.periodKey : daily.periodKey,
+      status: 'approved', submittedAt: daily.submittedAt, reviewedAt: weekly.submittedAt,
+    })))
+    data.choreCompletions[0] = daily
+  })
+  await service.reviewCompletion(daily.id, 'approved')
+  assert.equal(database.read().choreCompletions.length, 1025)
+  assert.equal((await service.getPublicState()).chores.length, 0)
+  assert.equal((await service.getUserState(users.at(-1).id)).checkoutBlocked, false)
+  await assert.rejects(service.completeChore(users.at(-1).id, chores.at(-1).id), { status: 409 })
+})
+
+test('a shared chore separates work to do from work awaiting approval per person', async (t) => {
+  const { service, user } = await fixture(t)
+  await service.createUser({ name: 'Blake' })
+  const chore = await service.createChore({ title: 'Water plants', recurrence: 'daily', rewardMinutes: 10 })
+  const submitted = await service.completeChore(user.id, chore.id)
+  const state = await service.getPublicState()
+  assert.equal(state.chores[0].assignedToEveryone, false)
+  assert.deepEqual(state.chores[0].assignees.map((a) => Boolean(a.pending)), [true, false])
+  const counts = (u) => [u.assignedChoreCount, u.pendingChoreCount]
+  assert.deepEqual(state.users.map(counts), [[1, 1], [1, 0]])
+  assert.deepEqual((await service.getAdminState()).users.map(counts), [[1, 1], [1, 0]])
+  await service.reviewCompletion(submitted.id, 'rejected')
+  assert.deepEqual((await service.getPublicState()).users.map(counts), [[1, 0], [1, 0]])
+})

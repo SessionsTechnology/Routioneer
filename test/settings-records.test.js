@@ -272,3 +272,45 @@ test('individual creates preserve the collection size limits', async (t) => {
   assert.equal(response.status, 409)
   assert.match((await response.json()).error, /maximum of 250 chores/i)
 })
+
+test('a large valid export can be restored without raising the normal API body limit', async (t) => {
+  const { application, base, cookie } = await fixture(t)
+  const users = await application.service.saveUsers(Array.from({ length: 100 }, (_, i) => ({ name: 'Member ' + i })))
+  const shared = { assignedUserIds: users.slice(0, 99).map((u) => u.id), description: 'a'.repeat(500) }
+  await application.service.saveItems(Array.from({ length: 250 }, (_, i) => ({ ...shared, name: 'Item ' + i })))
+  await application.service.saveChores(Array.from({ length: 250 }, (_, i) => ({
+    ...shared, title: 'Task ' + i, recurrence: 'daily', rewardMinutes: 5,
+  })))
+  const backup = await (await request(base, cookie, '/admin/export', 'GET')).json()
+  assert.ok(Buffer.byteLength(JSON.stringify(backup)) > 2 * 1024 * 1024)
+  assert.equal((await request(base, '', '/admin/import', 'POST', backup)).status, 401)
+  const tooLarge = await request(base, cookie, '/admin/settings', 'PATCH', backup)
+  assert.equal(tooLarge.status, 413)
+  assert.match((await tooLarge.json()).error, /2 MiB/)
+  await application.service.saveChores([])
+  const response = await request(base, cookie, '/admin/import', 'POST', backup)
+  assert.equal(response.status, 200)
+  const restored = await response.json()
+  assert.equal(restored.chores.length, 250)
+  assert.deepEqual(restored.chores[0].assignedUserIds, shared.assignedUserIds)
+})
+
+test('one shared kiosk can open more than 20 profiles successfully', async (t) => {
+  const { application, base } = await fixture(t)
+  const people = await application.service.saveUsers(Array.from({ length: 21 }, (_, i) => ({ name: 'Member ' + i })))
+  for (const person of people) {
+    const opened = await request(base, '', '/users/' + person.id + '/unlock', 'POST', { pin: '' })
+    assert.equal(opened.status, 200)
+  }
+})
+
+test('new and edited PINs must be enterable on the numeric keypad', async (t) => {
+  const { base, cookie } = await fixture(t)
+  const invalid = await request(base, cookie, '/admin/users', 'POST', { name: 'Sam', pin: '123A' })
+  assert.equal(invalid.status, 400)
+  const created = await request(base, cookie, '/admin/users', 'POST', { name: 'Sam', pin: '0123' })
+  const { id } = await created.json()
+  const edited = await request(base, cookie, '/admin/users/' + id, 'PATCH', { pin: '12 34' })
+  assert.equal(edited.status, 400)
+  assert.equal((await request(base, '', '/users/' + id + '/unlock', 'POST', { pin: '0123' })).status, 200)
+})

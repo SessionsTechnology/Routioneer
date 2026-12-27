@@ -49,17 +49,9 @@
           <span class="person-card__name">{{ user.name }}</span>
           <span
             class="tag"
-            :class="user.checkout ? 'tag-amber' : user.assignedChoreCount ? 'tag-neutral' : 'tag-green'"
+            :class="user.checkout || user.pendingChoreCount ? 'tag-amber' : user.assignedChoreCount ? 'tag-neutral' : 'tag-green'"
           >
-            {{
-              user.checkout
-                ? `Using ${user.checkout.item.name}`
-                : user.assignedChoreCount
-                  ? `${user.assignedChoreCount} ${user.assignedChoreCount === 1 ? 'chore' : 'chores'} left`
-                  : user.checkoutEnabled
-                    ? 'Ready'
-                    : 'All caught up'
-            }}
+            {{ boardStatus(user) }}
           </span>
         </div>
 
@@ -73,13 +65,15 @@
           <template v-else>
             <span class="metric-label">Chores</span>
             <div class="metric-text">
-              {{ user.assignedChoreCount ? `${user.assignedChoreCount} to do` : 'All caught up' }}
+              {{ user.assignedChoreCount ? `${choresToDo(user)} to do` : 'All caught up' }}
             </div>
           </template>
         </div>
 
         <div class="person-card__foot">
-          <span>{{ user.checkout ? 'Tap to return or view chores' : 'Tap to open' }}</span>
+          <span v-if="user.checkout">Tap to return or view chores</span>
+          <span v-else-if="user.pendingChoreCount && user.checkoutEnabled && choresToDo(user)">{{ choresToDo(user) }} still to do</span>
+          <span v-else>Tap to open</span>
           <span aria-hidden="true">→</span>
         </div>
       </router-link>
@@ -104,8 +98,8 @@
           <div class="chore-row__people">
             <span v-if="chore.assignedToEveryone" class="tag tag-neutral">Everyone</span>
             <template v-else-if="chore.assignees.length">
-              <span v-for="assignee in chore.assignees" :key="assignee.id" class="tag tag-neutral">
-                {{ assignee.name }}
+              <span v-for="assignee in chore.assignees" :key="assignee.id" class="tag" :class="assignee.pending ? 'tag-amber' : 'tag-neutral'">
+                {{ assignee.name }}<template v-if="assignee.pending"> · awaiting approval</template>
               </span>
             </template>
             <span v-else class="subtle">No active users</span>
@@ -120,17 +114,26 @@
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api.js'
-import { formatDuration } from '../lib/format.js'
+import { choresToDo, formatDuration } from '../lib/format.js'
+import { useTimerTicks } from '../lib/timers.js'
 
 const socket = inject('socket')
 const router = useRouter()
 const users = ref([])
+useTimerTicks(socket, () => users.value)
 const chores = ref([])
 const kioskMessage = ref('')
 const error = ref('')
 const familySpaceProtected = ref(false)
 const timeZone = ref(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
 const currentTime = ref(new Date())
+
+function boardStatus(user) {
+  if (user.checkout) return `Using ${user.checkout.item.name}`
+  if (user.pendingChoreCount) return `${user.pendingChoreCount} awaiting approval`
+  if (user.assignedChoreCount) return `${user.assignedChoreCount} ${user.assignedChoreCount === 1 ? 'chore' : 'chores'} left`
+  return user.checkoutEnabled ? 'Ready' : 'All caught up'
+}
 
 const formattedCurrentTime = computed(() => {
   try {
@@ -176,6 +179,9 @@ async function lockFamilySpace() {
 
 onMounted(async () => {
   clockInterval = window.setInterval(() => { currentTime.value = new Date() }, 1000)
+  socket.on('connect', refreshStatus)
+  socket.on('checkout:update', update)
+  socket.on('state:changed', refreshStatus)
   try {
     const [state, status] = await Promise.all([api('/state'), api('/status')])
     update(state)
@@ -185,12 +191,11 @@ onMounted(async () => {
     if (exception.status === 401) return router.replace({ name: 'family-login', query: { redirect: '/checkout' } })
     error.value = exception.message
   }
-  socket.on('checkout:update', update)
-  socket.on('state:changed', refreshStatus)
 })
 
 onBeforeUnmount(() => {
   window.clearInterval(clockInterval)
+  socket.off('connect', refreshStatus)
   socket.off('checkout:update', update)
   socket.off('state:changed', refreshStatus)
 })
@@ -255,10 +260,18 @@ onBeforeUnmount(() => {
 
 .person-card__top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   min-height: 28px;
+}
+
+.person-card__name,
+.chore-row__info,
+.tag {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .person-card__name {
