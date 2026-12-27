@@ -6,6 +6,23 @@ import test from 'node:test'
 import { io as createSocketClient } from 'socket.io-client'
 import { createApplication } from '../index.js'
 
+test('the HTTP kiosk loads local assets and trusted HTTPS deployments retain request upgrades', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-headers-'))
+  const application = await createApplication({ databaseFile: join(directory, 'db.json'), trustProxy: 1 })
+  t.after(async () => {
+    await application.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+  await new Promise((resolve) => application.server.listen(0, '127.0.0.1', resolve))
+  const url = 'http://127.0.0.1:' + application.server.address().port + '/api/health'
+  const http = (await fetch(url)).headers.get('content-security-policy')
+  const https = (await fetch(url, { headers: { 'X-Forwarded-Proto': 'https' } })).headers.get('content-security-policy')
+  assert.match(http, /script-src 'self'/)
+  assert.doesNotMatch(http, /upgrade-insecure-requests/)
+  assert.match(https, /upgrade-insecure-requests/)
+  assert.deepEqual(https.split(';').filter((part) => part !== 'upgrade-insecure-requests'), http.split(';'))
+})
+
 test('HTTP setup and admin authentication protect private state', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'routioneer-api-'))
   const publicPath = join(directory, 'dist')

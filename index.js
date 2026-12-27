@@ -112,7 +112,7 @@ export async function createApplication(options = {}) {
 
   app.disable('x-powered-by')
   app.set('trust proxy', resolveTrustProxy(options.trustProxy))
-  app.use(helmet({
+  const responseHeaders = (secure) => helmet({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
@@ -121,9 +121,14 @@ export async function createApplication(options = {}) {
         fontSrc: ["'self'", 'data:'],
         imgSrc: ["'self'", 'data:'],
         connectSrc: ["'self'", 'ws:', 'wss:'],
+        // WebKit otherwise upgrades even same-origin assets on the plain HTTP kiosk.
+        upgradeInsecureRequests: secure ? [] : null,
       },
     },
-  }))
+  })
+  const httpHeaders = responseHeaders(false)
+  const httpsHeaders = responseHeaders(true)
+  app.use((request, response, next) => (request.secure ? httpsHeaders : httpHeaders)(request, response, next))
   app.use('/api', createApiRouter({
     service,
     notify,
