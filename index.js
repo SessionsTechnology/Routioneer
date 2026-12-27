@@ -68,6 +68,7 @@ export async function createApplication(options = {}) {
   }
 
   const publicPath = options.publicPath || join(__dirname, 'client', 'dist')
+  app.use('/landing', express.static(join(__dirname, 'landing')))
   app.use('/assets', express.static(join(publicPath, 'assets'), {
     immutable: true,
     index: false,

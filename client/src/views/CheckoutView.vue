@@ -1,83 +1,117 @@
 <template>
   <section class="checkout-page">
-    <header class="page-header mb-8">
-      <div class="page-header-copy">
-        <p class="eyebrow mb-3">Family space</p>
-        <h1 class="page-heading">{{ timeGreeting }}</h1>
+    <header class="page-head">
+      <div>
+        <h1>{{ timeGreeting }}</h1>
+        <p>Tap your name to check off chores or borrow and return items.</p>
       </div>
-      <div class="kiosk-header-actions">
-        <time class="kiosk-clock" :datetime="currentTime.toISOString()" :aria-label="`Current time: ${formattedCurrentTime}`">{{ formattedCurrentTime }}</time>
-        <div class="kiosk-navigation-actions">
-          <v-btn v-if="familySpaceProtected" variant="text" prepend-icon="mdi-lock-outline" @click="lockFamilySpace">Lock</v-btn>
-          <v-btn to="/" variant="text" prepend-icon="mdi-arrow-left">Home</v-btn>
-        </div>
+      <div class="board-head-right">
+        <time
+          class="clock mono"
+          :datetime="currentTime.toISOString()"
+          :aria-label="`Current time: ${formattedCurrentTime}`"
+        >
+          {{ formattedCurrentTime }}
+        </time>
+        <button
+          v-if="familySpaceProtected"
+          id="family-lock-btn"
+          type="button"
+          class="btn btn-secondary btn-sm"
+          @click="lockFamilySpace"
+        >
+          Lock
+        </button>
       </div>
     </header>
 
-    <v-alert v-if="error" type="error" variant="tonal" class="mb-6">{{ error }}</v-alert>
-    <v-alert v-if="kioskMessage" color="primary" variant="tonal" icon="mdi-bullhorn-outline" class="kiosk-message mb-7">{{ kioskMessage }}</v-alert>
-    <div class="content-section-header mb-4">
-      <div><h2 class="section-heading">Choose your profile</h2><p class="muted text-body-2 mt-1 mb-0">Your chores, time, and available items are waiting.</p></div>
-      <span class="roster-count">{{ users.length }} {{ users.length === 1 ? 'profile' : 'profiles' }}</span>
+    <div v-if="error" class="alert alert-error" role="alert">{{ error }}</div>
+    <div v-if="kioskMessage" class="alert alert-info kiosk-note">{{ kioskMessage }}</div>
+
+    <div class="section-bar">
+      <h2 class="section-title">People</h2>
+      <span class="subtle">{{ users.length }} {{ users.length === 1 ? 'person' : 'people' }}</span>
     </div>
-    <v-row v-if="users.length" class="checkout-grid mb-9">
-      <v-col v-for="(user, index) in users" :key="user.id" cols="12" sm="6" lg="4">
-        <v-card class="panel-card action-card checkout-card" :class="{ 'checkout-card--active': user.checkout }" :to="`/user/${user.id}`">
-          <v-card-text class="checkout-card-body">
-            <div class="checkout-card-person mb-7">
-              <v-avatar size="58" class="profile-avatar" :class="`profile-avatar--${index % 4}`"><span>{{ user.name.slice(0, 1).toUpperCase() }}</span></v-avatar>
-              <div class="checkout-card-copy">
-                <h2 class="checkout-card-name">{{ user.name }}</h2>
-                <span class="muted checkout-card-status">{{ user.checkout ? user.checkout.item.name : user.assignedChoreCount ? 'Chores assigned' : user.checkoutEnabled ? 'Ready to check out' : 'All caught up' }}</span>
-              </div>
+
+    <div v-if="users.length" class="person-grid">
+      <router-link
+        v-for="user in users"
+        :key="user.id"
+        :id="`person-card-${user.id}`"
+        :to="`/user/${user.id}`"
+        class="card person-card"
+        :class="{
+          'person-card--active': Boolean(user.checkout),
+          'person-card--empty': user.checkoutEnabled && user.timeRemainingSeconds === 0 && !user.assignedChoreCount
+        }"
+      >
+        <div class="person-card__top">
+          <span class="person-card__name">{{ user.name }}</span>
+          <span
+            class="tag"
+            :class="user.checkout ? 'tag-amber' : user.assignedChoreCount ? 'tag-neutral' : 'tag-green'"
+          >
+            {{
+              user.checkout
+                ? `Using ${user.checkout.item.name}`
+                : user.assignedChoreCount
+                  ? `${user.assignedChoreCount} ${user.assignedChoreCount === 1 ? 'chore' : 'chores'} left`
+                  : user.checkoutEnabled
+                    ? 'Ready'
+                    : 'All caught up'
+            }}
+          </span>
+        </div>
+
+        <div class="person-card__metric">
+          <template v-if="user.checkoutEnabled">
+            <span class="metric-label">Time left today</span>
+            <div class="metric-clock mono" :class="{ 'text-danger': user.timeRemainingSeconds === 0 }">
+              {{ user.timeRemainingSeconds === 0 ? "Time's up" : formatDuration(user.timeRemainingSeconds) }}
             </div>
-            <template v-if="user.assignedChoreCount">
-              <p class="muted text-caption mb-1">ASSIGNED CHORES</p>
-              <div class="checkout-card-chore-count">{{ user.assignedChoreCount }} {{ user.assignedChoreCount === 1 ? 'chore' : 'chores' }}</div>
-            </template>
-            <template v-else-if="user.checkoutEnabled">
-              <p class="muted text-caption mb-1">TODAY’S TIME</p>
-              <div class="stat-number" :class="{ 'text-error': user.timeRemainingSeconds === 0 }">{{ formatDuration(user.timeRemainingSeconds) }}</div>
-            </template>
-            <template v-else>
-              <p class="muted text-caption mb-1">CHORES</p>
-              <div class="checkout-card-chore-count">All caught up</div>
-            </template>
-          </v-card-text>
-          <v-card-actions class="checkout-card-actions">
-            <v-chip :color="user.checkout ? 'accent' : user.assignedChoreCount ? 'secondary' : 'success'" variant="tonal" size="small">{{ user.checkout ? 'Item out' : user.assignedChoreCount ? 'Chores first' : user.checkoutEnabled ? 'Available' : 'All caught up' }}</v-chip>
-            <v-spacer />
-            <span class="checkout-card-enter">Continue <v-icon icon="mdi-arrow-right" size="18" aria-hidden="true" /></span>
-          </v-card-actions>
-        </v-card>
-      </v-col>
-    </v-row>
-    <div v-else class="empty-state"><v-icon icon="mdi-account-plus-outline" size="44" class="mb-3" /><p>No active users yet. An admin can add them in Settings.</p></div>
-    <section v-if="chores.length" class="kiosk-chores" aria-labelledby="kiosk-chores-heading">
-      <div class="content-section-header mb-4">
-        <div><p class="eyebrow mb-2">Shared list</p><h2 id="kiosk-chores-heading" class="section-heading">Today’s chores</h2></div>
-        <v-chip color="secondary" variant="tonal" prepend-icon="mdi-eye-outline">View only</v-chip>
+          </template>
+          <template v-else>
+            <span class="metric-label">Chores</span>
+            <div class="metric-text">
+              {{ user.assignedChoreCount ? `${user.assignedChoreCount} to do` : 'All caught up' }}
+            </div>
+          </template>
+        </div>
+
+        <div class="person-card__foot">
+          <span>{{ user.checkout ? 'Tap to return or view chores' : 'Tap to open' }}</span>
+          <span aria-hidden="true">→</span>
+        </div>
+      </router-link>
+    </div>
+
+    <div v-else class="empty-box">
+      No people added yet. Sign in to <router-link to="/admin" class="inline-link">Parent admin</router-link> to add your household.
+    </div>
+
+    <section v-if="chores.length" class="chores-section" aria-labelledby="kiosk-chores-heading">
+      <div class="section-bar">
+        <h2 id="kiosk-chores-heading" class="section-title">Today’s chores</h2>
+        <span class="subtle">Tap your name above to mark chores done</span>
       </div>
-      <v-row class="chore-board-grid">
-        <v-col v-for="chore in chores" :key="chore.id" cols="12" md="6" lg="4">
-          <v-card class="panel-card kiosk-chore-card h-100" variant="outlined">
-            <v-card-text class="kiosk-chore-body">
-              <div class="kiosk-chore-heading">
-                <v-avatar color="secondary" variant="tonal" size="44"><v-icon icon="mdi-broom" /></v-avatar>
-                <div><h3>{{ chore.title }}</h3><p class="muted text-caption">{{ chore.description || recurrenceLabel(chore.recurrence) }}</p></div>
-              </div>
-              <div class="kiosk-assignees mt-4">
-                <span class="muted text-caption kiosk-assignee-label">ASSIGNED TO</span>
-                <div class="kiosk-assignee-chips">
-                  <v-chip v-if="chore.assignedToEveryone" size="small" color="primary" variant="tonal">Everyone</v-chip>
-                  <v-chip v-for="assignee in chore.assignees" v-else :key="assignee.id" size="small" color="primary" variant="tonal">{{ assignee.name }}</v-chip>
-                  <span v-if="!chore.assignedToEveryone && !chore.assignees.length" class="muted text-caption">No active users</span>
-                </div>
-              </div>
-            </v-card-text>
-          </v-card>
-        </v-col>
-      </v-row>
+
+      <div class="card chore-list">
+        <div v-for="chore in chores" :key="chore.id" class="chore-row">
+          <div class="chore-row__info">
+            <div class="chore-row__title">{{ chore.title }}</div>
+            <div class="chore-row__sub">{{ chore.description || recurrenceLabel(chore.recurrence) }}</div>
+          </div>
+          <div class="chore-row__people">
+            <span v-if="chore.assignedToEveryone" class="tag tag-neutral">Everyone</span>
+            <template v-else-if="chore.assignees.length">
+              <span v-for="assignee in chore.assignees" :key="assignee.id" class="tag tag-neutral">
+                {{ assignee.name }}
+              </span>
+            </template>
+            <span v-else class="subtle">No active users</span>
+          </div>
+        </div>
+      </div>
     </section>
   </section>
 </template>
@@ -87,6 +121,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api.js'
 import { formatDuration } from '../lib/format.js'
+
 const socket = inject('socket')
 const router = useRouter()
 const users = ref([])
@@ -95,6 +130,7 @@ const kioskMessage = ref('')
 const error = ref('')
 const familySpaceProtected = ref(false)
 const currentTime = ref(new Date())
+
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const formattedCurrentTime = computed(() => timeFormatter.format(currentTime.value))
 const timeGreeting = computed(() => {
@@ -104,14 +140,21 @@ const timeGreeting = computed(() => {
   if (hour < 17) return 'Good afternoon'
   return 'Good evening'
 })
+
 let clockInterval
-const update = (state) => { users.value = state.users; chores.value = state.chores || []; kioskMessage.value = state.kioskMessage || '' }
+const update = (state) => {
+  users.value = state.users || []
+  chores.value = state.chores || []
+  kioskMessage.value = state.kioskMessage || ''
+}
 const recurrenceLabel = (recurrence) => ({ once: 'One-time chore', daily: 'Daily chore', weekly: 'Weekly chore' }[recurrence] || 'Chore')
+
 async function lockFamilySpace() {
   await api('/family/logout', { method: 'POST' })
   socket.disconnect().connect()
   await router.replace({ name: 'family-login', query: { redirect: '/checkout' } })
 }
+
 onMounted(async () => {
   clockInterval = window.setInterval(() => { currentTime.value = new Date() }, 1000)
   try {
@@ -124,6 +167,7 @@ onMounted(async () => {
   }
   socket.on('checkout:update', update)
 })
+
 onBeforeUnmount(() => {
   window.clearInterval(clockInterval)
   socket.off('checkout:update', update)
@@ -131,255 +175,156 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.kiosk-header-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 18px;
-}
-
-.kiosk-clock {
-  color: var(--ink);
-  font-family: "Avenir Next", Inter, "Segoe UI", sans-serif;
-  font-size: clamp(1.75rem, 3vw, 2.5rem);
-  font-variant-numeric: tabular-nums;
-  font-weight: 750;
-  letter-spacing: -.035em;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.kiosk-navigation-actions {
+.board-head-right {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 12px;
 }
 
-.content-section-header,
-.kiosk-chore-heading,
-.kiosk-assignee-chips,
-.checkout-card-enter {
-  display: flex;
-  align-items: center;
+.clock {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--text);
 }
 
-.content-section-header {
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.roster-count {
-  padding: 7px 11px;
-  color: rgb(var(--v-theme-primary));
-  background: var(--blue-soft);
-  border-radius: 999px;
-  font-size: .75rem;
-  font-weight: 750;
-}
-
-.kiosk-message :deep(.v-alert__content) {
+.kiosk-note {
   white-space: pre-line;
+  font-weight: 500;
 }
 
-.chore-board-grid > .v-col {
+.section-bar {
   display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 0.88rem;
 }
 
-.kiosk-chore-card {
-  flex: 1 1 auto;
-  width: 100%;
-  background: var(--surface) !important;
-}
-
-.kiosk-chore-body {
-  padding: 20px;
-}
-
-.kiosk-chore-heading {
-  align-items: flex-start;
+.person-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
   gap: 14px;
 }
 
-.kiosk-chore-heading > div {
-  min-width: 0;
-}
-
-.kiosk-chore-heading h3 {
-  font-size: 1.05rem;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-.kiosk-chore-heading p {
-  margin-top: 3px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.kiosk-assignees {
-  padding-top: 14px;
-  border-top: 1px solid rgba(var(--v-theme-on-surface), .08);
-}
-
-.kiosk-assignee-label {
-  display: block;
-  margin-bottom: 8px;
-  font-weight: 750;
-  letter-spacing: .06em;
-}
-
-.kiosk-assignee-chips {
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.checkout-grid > .v-col {
+.person-card {
   display: flex;
-}
-
-.checkout-card {
-  position: relative;
-  display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
-  width: 100%;
-  min-width: 0;
-  height: 100%;
-  overflow: hidden;
+  justify-content: space-between;
+  padding: 20px;
+  gap: 16px;
+  transition: transform 0.12s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.checkout-card--active {
-  border-color: rgba(var(--v-theme-accent), .45) !important;
-  box-shadow: 0 12px 36px rgba(242, 124, 104, .12) !important;
+.person-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
 }
 
-.checkout-card-body {
-  position: relative;
-  flex: 1 1 auto;
-  padding: 24px 24px 12px;
+.person-card--active {
+  border-color: var(--amber-border);
 }
 
-.checkout-card-person {
+.person-card--empty {
+  border-color: var(--danger-border);
+}
+
+.person-card__top {
   display: flex;
   align-items: center;
-  gap: 15px;
-  min-width: 0;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
 }
 
-.profile-avatar {
-  flex: 0 0 auto;
-  color: #fff;
-  font-size: 1.15rem;
-  font-weight: 800;
-}
-
-.profile-avatar--0 { background: #6579e8; }
-.profile-avatar--1 { background: #8c74d9; }
-.profile-avatar--2 { background: #ed8975; }
-.profile-avatar--3 { background: #55b894; }
-
-.checkout-card-copy {
-  min-width: 0;
-}
-
-.checkout-card-name {
-  font-size: clamp(1.45rem, 3vw, 1.85rem);
-  font-weight: 760;
-  line-height: 1.1;
-  overflow-wrap: anywhere;
-}
-
-.checkout-card-status {
-  display: block;
-  margin-top: 4px;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.checkout-card-chore-count {
-  color: rgb(var(--v-theme-secondary));
-  font-size: 1.5rem;
-  font-weight: 760;
+.person-card__name {
+  font-size: 1.25rem;
+  font-weight: 700;
   line-height: 1.2;
 }
 
-.checkout-card-actions {
-  min-height: 0;
-  margin-top: auto;
-  padding: 18px 24px 22px;
-  border-top: 1px solid var(--line);
+.person-card__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
-.checkout-card-enter {
+.metric-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.metric-clock {
+  font-size: 1.85rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.metric-text {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.text-danger {
+  color: var(--danger);
+}
+
+.person-card__foot {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.inline-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.chores-section {
+  margin-top: 32px;
+}
+
+.chore-list {
+  overflow: hidden;
+}
+
+.chore-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chore-row:last-child {
+  border-bottom: none;
+}
+
+.chore-row__title {
+  font-weight: 600;
+}
+
+.chore-row__sub {
+  font-size: 0.86rem;
+  color: var(--text-secondary);
+}
+
+.chore-row__people {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  color: rgb(var(--v-theme-primary));
-  font-size: .82rem;
-  font-weight: 800;
-}
-
-@media (max-width: 599px) {
-  .kiosk-header-actions {
-    width: 100%;
-    flex-direction: row-reverse;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .kiosk-clock {
-    font-size: 1.6rem;
-  }
-
-  .content-section-header {
-    align-items: flex-start;
-  }
-
-  .checkout-card-body {
-    padding: 20px;
-  }
-
-  .checkout-card-actions {
-    padding: 0 20px 20px;
-  }
-}
-
-@media (min-width: 600px) and (max-width: 1400px) and (max-height: 820px) and (orientation: landscape) {
-  .checkout-page > .page-header {
-    margin-bottom: 20px !important;
-  }
-
-  .page-header .eyebrow {
-    margin-bottom: 8px !important;
-  }
-
-  .kiosk-message {
-    min-height: 44px;
-    margin-bottom: 18px !important;
-    padding-block: 10px !important;
-  }
-
-  .checkout-page > .content-section-header {
-    margin-bottom: 12px !important;
-  }
-
-  .checkout-grid {
-    margin-bottom: 24px !important;
-  }
-
-  .checkout-card-body {
-    padding: 20px 20px 8px;
-  }
-
-  .checkout-card-person {
-    margin-bottom: 18px !important;
-  }
-
-  .checkout-card-name {
-    font-size: 1.6rem;
-  }
-
-  .checkout-card-actions {
-    padding: 12px 20px 14px;
-  }
 }
 </style>
