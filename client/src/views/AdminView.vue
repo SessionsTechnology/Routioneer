@@ -5,7 +5,7 @@
     <header class="page-head">
       <div>
         <h1>Household overview</h1>
-        <p>Live timers, active checkouts, and chores waiting for approval.</p>
+        <p>Live timers, checkouts, and chores · {{ timeZoneLabel }}</p>
       </div>
       <div class="head-actions">
         <button id="admin-view-assignments" type="button" class="btn btn-secondary btn-sm" @click="assignmentDialog = true">
@@ -61,16 +61,21 @@
       </div>
 
       <div class="row-list">
-        <div v-for="completion in pending" :key="completion.id" class="approval-row">
+          <div v-for="completion in pending.slice(0, pendingLimit)" :key="completion.id" class="approval-row">
           <div>
             <div class="row-title">{{ completion.choreTitle }}</div>
-            <div class="row-sub">{{ completion.userName }} · {{ formatDate(completion.submittedAt) }}</div>
+              <div class="row-sub">{{ completion.userName }} · {{ formatDate(completion.submittedAt, timeZone) }}</div>
           </div>
-          <div class="row-actions">
-            <button type="button" class="btn btn-danger-soft btn-sm" @click="review(completion, 'rejected')">Reject</button>
-            <button type="button" class="btn btn-primary btn-sm" @click="review(completion, 'approved')">Approve</button>
+            <div class="row-actions" role="group" :aria-label="`${completion.choreTitle} for ${completion.userName}`">
+              <button type="button" class="btn btn-danger-soft btn-sm" :disabled="reviewing.has(completion.id)" @click="review(completion, 'rejected')">Reject</button>
+              <button type="button" class="btn btn-primary btn-sm" :disabled="reviewing.has(completion.id)" @click="review(completion, 'approved')">
+                Approve<template v-if="rewards.get(completion.choreId)"> · +{{ rewards.get(completion.choreId) }} min</template>
+              </button>
           </div>
         </div>
+          <button v-if="pending.length > pendingLimit" type="button" class="btn btn-secondary btn-sm" @click="pendingLimit += 8">
+            Show more submissions ({{ pending.length - pendingLimit }} left)
+          </button>
       </div>
     </section>
 
@@ -103,8 +108,12 @@
               <span class="subtle metric-cap">left today</span>
             </div>
             <div v-if="user.assignedChoreCount || !user.checkoutEnabled">
-              <div class="roster-timer">{{ user.assignedChoreCount }}</div>
-              <span class="subtle metric-cap">{{ user.assignedChoreCount === 1 ? 'chore left' : 'chores left' }}</span>
+              <div class="roster-timer">{{ choresToDo(user) }}</div>
+              <span class="subtle metric-cap">to do</span>
+            </div>
+            <div v-if="user.pendingChoreCount">
+              <div class="roster-timer text-amber">{{ user.pendingChoreCount }}</div>
+              <span class="subtle metric-cap">pending</span>
             </div>
           </div>
 
@@ -144,7 +153,10 @@
           <div v-for="completion in approved" :key="completion.id" class="approval-row">
             <div>
               <div class="row-title">{{ completion.choreTitle }}</div>
-              <div class="row-sub">{{ completion.userName }} · {{ formatDate(completion.reviewedAt) }}</div>
+              <div class="row-sub">
+                {{ completion.userName }} · {{ formatDate(completion.reviewedAt, timeZone) }}
+                <template v-if="completion.rewardGrantedSeconds"> · +{{ completion.rewardGrantedSeconds / 60 }} min</template>
+              </div>
             </div>
             <button type="button" class="btn btn-secondary btn-sm" @click="openResetDialog(completion)">Reset</button>
           </div>
@@ -158,10 +170,27 @@
         </div>
 
         <div v-if="activity.length" class="activity-list">
-          <div v-for="entry in activity.slice(0, 8)" :key="entry.id" class="activity-row">
+          <input
+            v-if="activity.length > 8 || activityQuery"
+            v-model="activityQuery"
+            type="search"
+            class="input input--sm"
+            :placeholder="`Search last ${activity.length} events`"
+            aria-label="Search recent activity"
+          />
+          <div v-for="entry in filteredActivity.slice(0, activityLimit)" :key="entry.id" class="activity-row">
             <div class="activity-msg">{{ entry.message }}</div>
-            <div class="activity-time subtle">{{ formatDate(entry.createdAt) }}</div>
+            <div class="activity-time subtle">
+              {{ formatDate(entry.createdAt, timeZone) }}
+              <template v-if="entry.type === 'time' && entry.details?.timeRemainingSeconds != null">
+                · {{ formatDuration(entry.details.timeRemainingSeconds) }} left
+              </template>
+            </div>
           </div>
+          <p v-if="!filteredActivity.length" role="status">No matching activity.</p>
+          <button v-if="filteredActivity.length > activityLimit" type="button" class="btn btn-secondary btn-sm" @click="activityLimit += 8">
+            Show more activity ({{ filteredActivity.length - activityLimit }} left)
+          </button>
         </div>
         <div v-else class="empty-box">Activity will appear here as people check items in and out.</div>
       </section>
@@ -266,7 +295,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminNav from '../components/AdminNav.vue'
 import { api } from '../lib/api.js'
-import { formatDate, formatDuration } from '../lib/format.js'
+import { choresToDo, formatDate, formatDuration } from '../lib/format.js'
 
 const router = useRouter()
 const socket = inject('socket')
@@ -282,6 +311,20 @@ const items = ref([])
 const chores = ref([])
 const completions = ref([])
 const activity = ref([])
+const timeZone = ref('UTC')
+const timeZoneLabel = computed(() => new Intl.DateTimeFormat(undefined, {
+  timeZone: timeZone.value, timeZoneName: 'longGeneric',
+}).formatToParts().find((part) => part.type === 'timeZoneName')?.value || timeZone.value)
+const pendingLimit = ref(8)
+const reviewing = ref(new Set())
+const rewards = computed(() => new Map(chores.value.map((chore) => [chore.id, chore.rewardMinutes])))
+const activityLimit = ref(8)
+const activityQuery = ref('')
+const filteredActivity = computed(() => {
+  const query = activityQuery.value.trim().toLocaleLowerCase()
+  return activity.value.filter((entry) => entry.message.toLocaleLowerCase().includes(query))
+})
+watch(activityQuery, () => { activityLimit.value = 8 })
 
 const assignmentDialog = ref(false)
 const assignmentSortOptions = [
@@ -353,6 +396,7 @@ watch([assignmentSortBy, assignmentSortOrder], ([sortBy, sortOrder]) => {
 async function load() {
   try {
     const state = await api('/admin/state')
+    timeZone.value = state.settings.timeZone
     familySpaceProtected.value = Boolean(state.settings.familySpaceProtected)
     users.value = state.users
     items.value = state.items
@@ -393,12 +437,16 @@ async function forceCheckin(user) {
 }
 
 async function review(completion, status) {
+  if (reviewing.value.has(completion.id)) return
+  reviewing.value.add(completion.id)
   try {
     await api(`/admin/completions/${completion.id}/review`, { method: 'POST', body: { status } })
     notice.value = status === 'approved' ? `Approved “${completion.choreTitle}”.` : `Rejected “${completion.choreTitle}”.`
     await load()
   } catch (exception) {
     error.value = exception.message
+  } finally {
+    reviewing.value.delete(completion.id)
   }
 }
 
@@ -474,19 +522,22 @@ const onTick = ({ users: next }) => {
   const byId = new Map(next.map((u) => [u.id, u]))
   users.value = users.value.map((u) => {
     const live = byId.get(u.id)
-    return live ? { ...u, timeRemainingSeconds: live.timeRemainingSeconds, checkout: live.checkout, assignedChoreCount: live.assignedChoreCount } : u
+    return live ? { ...u, timeRemainingSeconds: live.timeRemainingSeconds, checkout: live.checkout,
+      assignedChoreCount: live.assignedChoreCount, pendingChoreCount: live.pendingChoreCount } : u
   })
 }
 
 onMounted(() => {
   load()
   window.addEventListener('keydown', handleKeydown)
+  socket.on('connect', onChanged)
   socket.on('state:changed', onChanged)
   socket.on('checkout:update', onTick)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
+  socket.off('connect', onChanged)
   socket.off('state:changed', onChanged)
   socket.off('checkout:update', onTick)
 })
@@ -496,6 +547,7 @@ onBeforeUnmount(() => {
 .admin-page {
   display: flex;
   flex-direction: column;
+  overflow-wrap: anywhere;
 }
 
 .head-actions {
@@ -588,7 +640,8 @@ onBeforeUnmount(() => {
 
 .roster-card__metrics {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 
 .roster-timer {
@@ -613,6 +666,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 1.15fr 0.85fr;
   gap: 18px;
+  align-items: start;
 }
 
 .row-list {
@@ -652,6 +706,10 @@ onBeforeUnmount(() => {
 .activity-list {
   display: flex;
   flex-direction: column;
+}
+
+.activity-list .btn {
+  margin-top: 12px;
 }
 
 .activity-row {

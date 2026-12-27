@@ -49,11 +49,13 @@ function log(data, type, message, details = {}) {
 
 function pruneChoreCompletions(data, now = new Date()) {
   const cutoffMs = now.getTime() - COMPLETION_RETENTION_DAYS * 24 * 60 * 60 * 1000
-  const onceChoreIds = new Set(data.chores.filter((chore) => chore.recurrence === 'once').map((chore) => chore.id))
+  const today = localDate(now, data.settings.timeZone).key
+  const periods = currentPeriods(data, today)
   let resolvedKept = 0
   data.choreCompletions = data.choreCompletions.filter((entry) => {
     if (entry.status === 'pending') return true
-    if (onceChoreIds.has(entry.choreId)) return true
+    // Active approvals enforce checkout rules even when history is full.
+    if (entry.status === 'approved' && (periods.get(entry.choreId) === entry.periodKey || entry.rewardGrantedTimeDate === today)) return true
     const timestamp = Date.parse(entry.reviewedAt || entry.submittedAt || '')
     if (Number.isFinite(timestamp) && timestamp < cutoffMs) return false
     if (resolvedKept >= MAX_RESOLVED_COMPLETIONS) return false
@@ -84,12 +86,13 @@ function publicUser(user, data, now = new Date()) {
   }
 }
 
-function adminUser(user, data) {
-  const today = localDate(new Date(), data.settings.timeZone)
+function adminUser(user, data, status = currentChoreStatus(data)) {
+  const blockers = requiredChoreBlockers(data, user.id, status)
   return {
     ...publicUser(user, data),
     createdAt: user.createdAt,
-    assignedChoreCount: requiredChoreBlockers(data, user.id, today.key).length,
+    assignedChoreCount: blockers.length,
+    pendingChoreCount: blockers.filter((chore) => status(chore, user.id) === 'pending').length,
   }
 }
 
@@ -156,13 +159,40 @@ function isCheckoutRequirement(chore, userId) {
   return !chore.disabled && (!chore.assignedUserIds.length || chore.assignedUserIds.includes(userId))
 }
 
-function choreCompletion(data, userId, chore, dayKey) {
-  const periodKey = chorePeriod(chore, dayKey)
-  return data.choreCompletions.find((entry) => entry.userId === userId && entry.choreId === chore.id && entry.periodKey === periodKey && entry.status !== 'rejected')
+function currentPeriods(data, dayKey) {
+  return new Map(data.chores.map((chore) => [chore.id, chorePeriod(chore, dayKey)]))
 }
 
-function requiredChoreBlockers(data, userId, dayKey) {
-  return data.chores.filter((chore) => isCheckoutRequirement(chore, userId) && choreCompletion(data, userId, chore, dayKey)?.status !== 'approved')
+// Build one lookup per snapshot instead of scanning the full history for each assignment.
+function currentChoreStatus(data) {
+  const periods = currentPeriods(data, localDate(new Date(), data.settings.timeZone).key)
+  const byChore = new Map()
+  for (const entry of data.choreCompletions) {
+    if (entry.status === 'rejected' || periods.get(entry.choreId) !== entry.periodKey) continue
+    if (!byChore.has(entry.choreId)) byChore.set(entry.choreId, new Map())
+    const byUser = byChore.get(entry.choreId)
+    if (!byUser.has(entry.userId)) byUser.set(entry.userId, entry.status)
+  }
+  return (chore, userId) => byChore.get(chore.id)?.get(userId) ?? null
+}
+
+function requiredChoreBlockers(data, userId, status) {
+  return data.chores.filter((chore) => isCheckoutRequirement(chore, userId) && status(chore, userId) !== 'approved')
+}
+
+function adminCompletions(data) {
+  const people = new Map(data.users.map((user) => [user.id, user.name]))
+  const chores = new Map(data.chores.map((chore) => [chore.id, chore.title]))
+  const pending = data.choreCompletions.filter((entry) => entry.status === 'pending').reverse()
+  const recent = data.choreCompletions
+    .filter((entry) => entry.status !== 'pending')
+    .sort((a, b) => Date.parse(b.reviewedAt) - Date.parse(a.reviewedAt))
+    .slice(0, 200)
+  return [...pending, ...recent].map((entry) => ({
+    ...entry,
+    userName: people.get(entry.userId) || 'Deleted user',
+    choreTitle: chores.get(entry.choreId) || 'Deleted chore',
+  }))
 }
 
 function sanitizedSettings(settings) {
@@ -280,19 +310,26 @@ export function createService(database) {
     await ensureDailyReset()
     const data = state()
     const activeUsers = data.users.filter((user) => !user.disabled)
-    const today = localDate(new Date(), data.settings.timeZone)
+    const status = currentChoreStatus(data)
+    const counts = new Map(activeUsers.map((user) => [user.id, { assignedChoreCount: 0, pendingChoreCount: 0 }]))
     const outstandingChores = data.chores.filter((chore) => !chore.disabled).map((chore) => {
-      const assignedUsers = activeUsers.filter((user) => chore.assignedUserIds.length === 0 || chore.assignedUserIds.includes(user.id))
-      const assignees = assignedUsers
-        .filter((user) => choreCompletion(data, user.id, chore, today.key)?.status !== 'approved')
-        .map((user) => ({ id: user.id, name: user.name }))
+      const assignees = []
+      for (const user of activeUsers) {
+        if (!isCheckoutRequirement(chore, user.id)) continue
+        const progress = status(chore, user.id)
+        if (progress === 'approved') continue
+        const count = counts.get(user.id)
+        count.assignedChoreCount++
+        if (progress === 'pending') count.pendingChoreCount++
+        assignees.push({ id: user.id, name: user.name, pending: progress === 'pending' || undefined })
+      }
       return {
         id: chore.id,
         title: chore.title,
         description: chore.description,
         recurrence: chore.recurrence,
         rewardMinutes: chore.rewardMinutes,
-        assignedToEveryone: chore.assignedUserIds.length === 0 && assignees.length === activeUsers.length,
+        assignedToEveryone: chore.assignedUserIds.length === 0 && assignees.length === activeUsers.length && !assignees.some((a) => a.pending),
         assignedUserIds: chore.assignedUserIds,
         assignees,
       }
@@ -302,7 +339,7 @@ export function createService(database) {
       kioskMessage: data.settings.kioskMessage,
       users: activeUsers.map((user) => ({
         ...publicUser(user, data),
-        assignedChoreCount: outstandingChores.filter((chore) => chore.assignees.some((assignee) => assignee.id === user.id)).length,
+        ...counts.get(user.id),
       })),
       chores: outstandingChores,
     }
@@ -362,16 +399,13 @@ export function createService(database) {
     async getAdminState() {
       await ensureDailyReset()
       const data = state()
+      const status = currentChoreStatus(data)
       return {
         settings: sanitizedSettings(data.settings),
-        users: data.users.map((user) => adminUser(user, data)),
+        users: data.users.map((user) => adminUser(user, data, status)),
         items: data.items.map((item) => ({ ...item })),
         chores: data.chores.map((chore) => ({ ...chore })),
-        completions: data.choreCompletions.slice(0, 200).map((completion) => ({
-          ...completion,
-          userName: data.users.find((user) => user.id === completion.userId)?.name || 'Deleted user',
-          choreTitle: data.chores.find((chore) => chore.id === completion.choreId)?.title || 'Deleted chore',
-        })),
+        completions: adminCompletions(data),
         activity: data.activity.slice(0, 100),
       }
     },
@@ -685,7 +719,9 @@ export function createService(database) {
         user.timeRemainingSeconds = Math.max(0, user.timeRemainingSeconds + deltaSeconds)
         const checkout = data.checkouts.find((entry) => entry.userId === user.id)
         if (checkout) checkout.remainingAtCheckout = user.timeRemainingSeconds
-        log(data, 'time', `${deltaSeconds >= 0 ? 'Added time to' : 'Removed time from'} ${user.name}`, { deltaSeconds })
+        log(data, 'time', `${deltaSeconds >= 0 ? 'Added time to' : 'Removed time from'} ${user.name}`, {
+          userId, deltaSeconds, timeRemainingSeconds: user.timeRemainingSeconds,
+        })
         return publicUser(user, data)
       })
     },
@@ -730,19 +766,18 @@ export function createService(database) {
       const data = state()
       const user = data.users.find((entry) => entry.id === userId && !entry.disabled)
       if (!user) throw new AppError(404, 'User not found.')
-      const today = localDate(new Date(), data.settings.timeZone)
+      const status = currentChoreStatus(data)
       const occupiedItemIds = new Set(data.checkouts.map((checkout) => checkout.itemId))
-      const chores = data.chores.filter((chore) => !chore.disabled && (!chore.assignedUserIds.length || chore.assignedUserIds.includes(userId))).map((chore) => {
-        const completion = choreCompletion(data, userId, chore, today.key)
-        return { ...chore, requiredForCheckout: isCheckoutRequirement(chore, userId), completionStatus: completion?.status || null }
-      })
+      const chores = data.chores.filter((chore) => isCheckoutRequirement(chore, userId)).map((chore) => ({
+        ...chore, requiredForCheckout: true, completionStatus: status(chore, userId),
+      }))
       return {
         user: publicUser(user, data),
         availableItems: user.checkoutEnabled === false ? [] : data.items
           .filter((item) => !item.disabled && !occupiedItemIds.has(item.id) && (!item.assignedUserIds.length || item.assignedUserIds.includes(userId)))
           .map((item) => ({ ...item })),
         chores,
-        checkoutBlocked: requiredChoreBlockers(data, userId, today.key).length > 0,
+        checkoutBlocked: chores.some((chore) => chore.completionStatus !== 'approved'),
       }
     },
 
@@ -756,8 +791,7 @@ export function createService(database) {
         if (item.assignedUserIds.length && !item.assignedUserIds.includes(userId)) throw new AppError(403, 'This item is not assigned to this user.')
         if (data.checkouts.some((entry) => entry.userId === userId)) throw new AppError(409, 'This user already has an item checked out.')
         if (data.checkouts.some((entry) => entry.itemId === itemId)) throw new AppError(409, 'That item is already checked out.')
-        const today = localDate(new Date(), data.settings.timeZone)
-        const blockers = requiredChoreBlockers(data, userId, today.key)
+        const blockers = requiredChoreBlockers(data, userId, currentChoreStatus(data))
         if (blockers.length) {
           const titles = blockers.map((chore) => `“${chore.title}”`).join(', ')
           throw new AppError(409, `Required ${blockers.length === 1 ? 'chore' : 'chores'} must be approved before checkout: ${titles}.`)

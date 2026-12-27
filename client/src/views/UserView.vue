@@ -147,7 +147,7 @@
           </div>
 
           <div v-if="state.checkoutBlocked" class="alert alert-warn">
-            Finish and get parent approval for {{ requiredChoresRemaining }} required {{ requiredChoresRemaining === 1 ? 'chore' : 'chores' }} above before borrowing an item.
+            {{ checkoutHint }}
           </div>
 
           <div v-if="state.availableItems.length" class="list-stack">
@@ -207,6 +207,14 @@ let lastActivityAt = Date.now()
 const requiredChoresRemaining = computed(() =>
   state.chores.filter((chore) => chore.requiredForCheckout && chore.completionStatus !== 'approved').length
 )
+
+const checkoutHint = computed(() => {
+  const pending = state.chores.filter((chore) => chore.requiredForCheckout && chore.completionStatus === 'pending').length
+  const remaining = requiredChoresRemaining.value - pending
+  if (!remaining) return 'All chores submitted. You can borrow an item once they’re approved.'
+  const todo = `Finish ${remaining} more ${remaining === 1 ? 'chore' : 'chores'} before checkout.`
+  return pending ? `${todo} ${pending} awaiting approval.` : `${todo} A parent must approve them first.`
+})
 
 function appendDigit(d) {
   if (pin.value.length >= 20) return
