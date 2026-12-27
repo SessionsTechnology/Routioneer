@@ -366,3 +366,107 @@ test('checkout access cannot be removed while a user has an item out', async (t)
     (error) => error instanceof AppError && error.status === 409 && error.message.includes('check in'),
   )
 })
+
+test('day rollover auto-returns timed checkouts while keeping untimed checkouts', async (t) => {
+  const { database, service, user, item } = await fixture(t)
+  const untimed = await service.createItem({ name: 'Book', isTimed: false })
+  const sam = await service.createUser({ name: 'Sam' })
+  await service.checkout(user.id, item.id)
+  await service.checkout(sam.id, untimed.id)
+
+  await database.transaction((data) => {
+    for (const entry of data.users) entry.timeDate = '2000-01-01'
+  })
+
+  const state = await service.getPublicState()
+  const alexAfter = state.users.find((entry) => entry.id === user.id)
+  const samAfter = state.users.find((entry) => entry.id === sam.id)
+  assert.equal(alexAfter.checkout, null)
+  assert.equal(alexAfter.timeRemainingSeconds, 3600)
+  assert.equal(samAfter.checkout.item.id, untimed.id)
+  assert.equal(samAfter.timeRemainingSeconds, 3600)
+})
+
+test('checked-out items cannot be disabled and reconcile cleanly when timing changes', async (t) => {
+  const { database, service, user, item } = await fixture(t)
+  await service.checkout(user.id, item.id)
+
+  await assert.rejects(
+    () => service.updateItem(item.id, { disabled: true }),
+    (error) => error instanceof AppError && error.status === 409 && error.message.includes('checked in'),
+  )
+
+  await database.transaction((data) => {
+    data.checkouts[0].checkedOutAt = new Date(Date.now() - 120_000).toISOString()
+  })
+  await service.updateItem(item.id, { isTimed: false })
+  const afterUntimed = (await service.getPublicState()).users.find((entry) => entry.id === user.id)
+  assert.ok(afterUntimed.timeRemainingSeconds <= 3480 && afterUntimed.timeRemainingSeconds >= 3478)
+
+  await database.transaction((data) => {
+    data.checkouts[0].checkedOutAt = new Date(Date.now() - 3600_000).toISOString()
+  })
+  await service.updateItem(item.id, { isTimed: true })
+  const afterRetimed = (await service.getPublicState()).users.find((entry) => entry.id === user.id)
+  assert.ok(afterRetimed.timeRemainingSeconds <= 3480 && afterRetimed.timeRemainingSeconds >= 3476)
+})
+
+test('backup validation rejects invalid time zones and restores credentials atomically', async (t) => {
+  const { database, service } = await fixture(t)
+  const exported = service.exportData()
+  await assert.rejects(
+    () => service.importData({ ...exported, settings: { ...exported.settings, timeZone: 'Not/A_Zone' } }),
+    (error) => error instanceof AppError && error.status === 400 && error.message.includes('time zone'),
+  )
+  await assert.rejects(
+    () => service.importData({ ...exported, settings: { ...exported.settings, kioskTimeoutSeconds: 1 } }),
+    (error) => error instanceof AppError && error.status === 400 && error.message.includes('kiosk timeout'),
+  )
+
+  const originalHash = database.read().settings.passwordHash
+  const originalSecret = database.read().settings.sessionSecret
+  const restored = await service.importData({ ...exported, settings: { ...exported.settings, applicationName: 'Restored Home' } })
+  assert.equal(restored.settings.applicationName, 'Restored Home')
+  assert.equal(database.read().settings.passwordHash, originalHash)
+  assert.equal(database.read().settings.sessionSecret, originalSecret)
+})
+
+test('bulk saveUsers and saveChores enforce deletion and disable invariants', async (t) => {
+  const { service, user, item } = await fixture(t)
+  await service.checkout(user.id, item.id)
+  await assert.rejects(
+    () => service.saveUsers([{ id: user.id, name: user.name, disabled: true }]),
+    (error) => error instanceof AppError && error.status === 409 && error.message.includes('check in'),
+  )
+  await service.checkin(user.id, { byAdmin: true })
+
+  const chore = await service.createChore({ title: 'Trash', rewardMinutes: 5, recurrence: 'daily', assignedUserIds: [user.id] })
+  await service.completeChore(user.id, chore.id)
+  await assert.rejects(
+    () => service.saveChores([]),
+    (error) => error instanceof AppError && error.status === 409 && error.message.includes('pending submission'),
+  )
+  await assert.rejects(
+    () => service.saveUsers([]),
+    (error) => error instanceof AppError && error.status === 409 && error.message.includes('pending chore submission'),
+  )
+})
+
+test('old resolved daily completions are pruned while pending and one-time completions are kept', async (t) => {
+  const { database, service, user } = await fixture(t)
+  const daily = await service.createChore({ title: 'Daily chore', rewardMinutes: 0, recurrence: 'daily', assignedUserIds: [user.id] })
+  const once = await service.createChore({ title: 'One-time chore', rewardMinutes: 0, recurrence: 'once', assignedUserIds: [user.id] })
+  const oldDate = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000).toISOString()
+
+  await database.transaction((data) => {
+    data.choreCompletions.push(
+      { id: 'old-daily', userId: user.id, choreId: daily.id, periodKey: '2025-01-01', status: 'approved', submittedAt: oldDate, reviewedAt: oldDate },
+      { id: 'old-once', userId: user.id, choreId: once.id, periodKey: 'once', status: 'approved', submittedAt: oldDate, reviewedAt: oldDate },
+    )
+  })
+
+  await service.completeChore(user.id, daily.id)
+  const ids = database.read().choreCompletions.map((entry) => entry.id)
+  assert.equal(ids.includes('old-daily'), false)
+  assert.equal(ids.includes('old-once'), true)
+})

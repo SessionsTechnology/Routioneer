@@ -129,12 +129,23 @@ const chores = ref([])
 const kioskMessage = ref('')
 const error = ref('')
 const familySpaceProtected = ref(false)
+const timeZone = ref(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
 const currentTime = ref(new Date())
 
-const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-const formattedCurrentTime = computed(() => timeFormatter.format(currentTime.value))
+const formattedCurrentTime = computed(() => {
+  try {
+    return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: timeZone.value }).format(currentTime.value)
+  } catch {
+    return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(currentTime.value)
+  }
+})
 const timeGreeting = computed(() => {
-  const hour = currentTime.value.getHours()
+  let hour = currentTime.value.getHours()
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: timeZone.value }).formatToParts(currentTime.value)
+    const parsed = Number(parts.find((part) => part.type === 'hour')?.value)
+    if (Number.isFinite(parsed)) hour = parsed
+  } catch {}
   if (hour < 5 || hour >= 21) return 'Good night'
   if (hour < 12) return 'Good morning'
   if (hour < 17) return 'Good afternoon'
@@ -149,6 +160,14 @@ const update = (state) => {
 }
 const recurrenceLabel = (recurrence) => ({ once: 'One-time chore', daily: 'Daily chore', weekly: 'Weekly chore' }[recurrence] || 'Chore')
 
+async function refreshStatus() {
+  try {
+    const status = await api('/status')
+    familySpaceProtected.value = Boolean(status.familySpaceProtected)
+    if (status.timeZone) timeZone.value = status.timeZone
+  } catch {}
+}
+
 async function lockFamilySpace() {
   await api('/family/logout', { method: 'POST' })
   socket.disconnect().connect()
@@ -161,16 +180,19 @@ onMounted(async () => {
     const [state, status] = await Promise.all([api('/state'), api('/status')])
     update(state)
     familySpaceProtected.value = Boolean(status.familySpaceProtected)
+    if (status.timeZone) timeZone.value = status.timeZone
   } catch (exception) {
     if (exception.status === 401) return router.replace({ name: 'family-login', query: { redirect: '/checkout' } })
     error.value = exception.message
   }
   socket.on('checkout:update', update)
+  socket.on('state:changed', refreshStatus)
 })
 
 onBeforeUnmount(() => {
   window.clearInterval(clockInterval)
   socket.off('checkout:update', update)
+  socket.off('state:changed', refreshStatus)
 })
 </script>
 

@@ -108,11 +108,22 @@
             </div>
           </div>
 
-          <div v-if="user.checkoutEnabled" class="roster-card__actions">
-            <button type="button" class="btn btn-secondary btn-sm" @click="adjust(user, -900)">−15m</button>
-            <button type="button" class="btn btn-secondary btn-sm" @click="adjust(user, 900)">+15m</button>
-            <button type="button" class="btn btn-secondary btn-sm" @click="openTimeDialog(user)">Set</button>
-            <button type="button" class="btn btn-ghost btn-sm" @click="resetTime(user)">Default</button>
+          <div v-if="user.checkoutEnabled || user.checkout" class="roster-card__actions">
+            <template v-if="user.checkoutEnabled">
+              <button type="button" class="btn btn-secondary btn-sm" @click="adjust(user, -900)">−15m</button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="adjust(user, 900)">+15m</button>
+              <button type="button" class="btn btn-secondary btn-sm" @click="openTimeDialog(user)">Set</button>
+              <button type="button" class="btn btn-ghost btn-sm" @click="resetTime(user)">Default</button>
+            </template>
+            <button
+              v-if="user.checkout"
+              type="button"
+              class="btn btn-danger-soft btn-sm"
+              :disabled="returningUserId === user.id"
+              @click="forceCheckin(user)"
+            >
+              {{ returningUserId === user.id ? 'Returning…' : 'Return item' }}
+            </button>
           </div>
         </div>
       </div>
@@ -157,11 +168,11 @@
     </div>
 
     <!-- Sortable Chore Assignments Modal -->
-    <div v-if="assignmentDialog" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="assignmentDialog = false">
+    <div v-if="assignmentDialog" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="assignment-modal-title" @click.self="assignmentDialog = false">
       <div class="modal-panel modal-panel--wide">
         <div class="modal-head">
           <div>
-            <h2>Chore assignments</h2>
+            <h2 id="assignment-modal-title">Chore assignments</h2>
             <p class="muted">Active chores and who is responsible for them.</p>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" @click="assignmentDialog = false">Close</button>
@@ -203,9 +214,9 @@
     </div>
 
     <!-- Set Time Modal -->
-    <div v-if="timeDialog" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="timeDialog = false">
+    <div v-if="timeDialog" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="time-modal-title" @click.self="timeDialog = false">
       <div class="modal-panel">
-        <h2 class="modal-title">Set {{ selectedUser?.name }}’s time</h2>
+        <h2 id="time-modal-title" class="modal-title">Set {{ selectedUser?.name }}’s time</h2>
         <p class="muted modal-sub">Replaces remaining time for today only. The daily default applies again tomorrow.</p>
 
         <div v-if="dialogError" class="alert alert-error" role="alert">{{ dialogError }}</div>
@@ -231,9 +242,9 @@
     </div>
 
     <!-- Reset Approved Chore Modal -->
-    <div v-if="resetDialog" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="resetDialog = false">
+    <div v-if="resetDialog" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reset-modal-title" @click.self="resetDialog = false">
       <div class="modal-panel">
-        <h2 class="modal-title">Reset this chore?</h2>
+        <h2 id="reset-modal-title" class="modal-title">Reset this chore?</h2>
         <p class="modal-sub">
           <strong>{{ resetTarget?.choreTitle }}</strong> for {{ resetTarget?.userName }} will be open to submit again.
           Any reward minutes from this approval still in today’s allowance will be removed.
@@ -262,6 +273,7 @@ const socket = inject('socket')
 
 const ready = ref(false)
 const saving = ref(false)
+const returningUserId = ref('')
 const error = ref('')
 const notice = ref('')
 const familySpaceProtected = ref(false)
@@ -324,7 +336,8 @@ const choreAssignments = computed(() => {
 
 const pending = computed(() => completions.value.filter((completion) => completion.status === 'pending'))
 const approved = computed(() => completions.value.filter((completion) => completion.status === 'approved').slice(0, 5))
-const availableItemCount = computed(() => Math.max(0, items.value.filter((item) => !item.disabled).length - users.value.filter((user) => user.checkout).length))
+const checkedOutItemIds = computed(() => new Set(users.value.map((user) => user.checkout?.item?.id).filter(Boolean)))
+const availableItemCount = computed(() => items.value.filter((item) => !item.disabled && !checkedOutItemIds.value.has(item.id)).length)
 
 function toggleAssignmentSortOrder() {
   assignmentSortOrder.value = assignmentSortOrder.value === 'asc' ? 'desc' : 'asc'
@@ -360,6 +373,22 @@ async function adjust(user, deltaSeconds) {
     await load()
   } catch (exception) {
     error.value = exception.message
+  }
+}
+
+async function forceCheckin(user) {
+  if (!user.checkout || returningUserId.value) return
+  returningUserId.value = user.id
+  error.value = ''
+  try {
+    const itemName = user.checkout.item.name
+    await api(`/admin/users/${user.id}/checkin`, { method: 'POST' })
+    notice.value = `Returned ${itemName} for ${user.name}.`
+    await load()
+  } catch (exception) {
+    error.value = exception.message
+  } finally {
+    returningUserId.value = ''
   }
 }
 
@@ -432,6 +461,13 @@ async function resetCompletion() {
   }
 }
 
+function handleKeydown(event) {
+  if (event.key !== 'Escape' || saving.value) return
+  if (resetDialog.value) resetDialog.value = false
+  else if (timeDialog.value) timeDialog.value = false
+  else if (assignmentDialog.value) assignmentDialog.value = false
+}
+
 const onChanged = () => load()
 const onTick = ({ users: next }) => {
   if (!Array.isArray(next)) return
@@ -444,11 +480,13 @@ const onTick = ({ users: next }) => {
 
 onMounted(() => {
   load()
+  window.addEventListener('keydown', handleKeydown)
   socket.on('state:changed', onChanged)
   socket.on('checkout:update', onTick)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
   socket.off('state:changed', onChanged)
   socket.off('checkout:update', onTick)
 })

@@ -18,14 +18,14 @@ Users can check shared items in and out, see their remaining timed-device allowa
 - Admin dashboard, activity history, and manual time adjustments
 - JSON backup and restore, including automatic pre-migration/import backups
 - Automatic migration from the original `adminSettings/users/items/userItemAssociations` database format
-- Responsive, accessible Vue and Vuetify interface
+- Responsive, accessible Vue interface with dark mode support
 
 ## Technology
 
 - Node.js 24 LTS
 - Express 5
 - Vue 3.5 and Vue Router 5
-- Vite 8 and Vuetify 4
+- Vite 8
 - Socket.IO 4.8
 - lowdb 7
 - Zod validation, Helmet security headers, and request rate limiting
@@ -49,7 +49,7 @@ npm run build   # production client bundle
 npm start       # serve the production bundle on port 3001
 ```
 
-By default, application data is written to `lowdb/db.json`. Override it with `DATABASE_FILE=/path/to/db.json`. The server also respects `PORT`, `HOST`, and `TZ`.
+By default, application data is written to `lowdb/db.json`. Override it with `DATABASE_FILE=/path/to/db.json`. The server also respects `PORT`, `HOST`, `TZ`, `COOKIE_SECURE`, and `TRUST_PROXY` (set `TRUST_PROXY=1` only when running behind a trusted reverse proxy).
 
 ## Run with Docker
 
@@ -72,7 +72,7 @@ TZ=America/New_York PORT=8080 docker compose up -d
 
 ### Update the container
 
-First download a backup from **Parent dashboard → Settings → Data**. Then, from the folder containing `docker-compose.yml`, run:
+First download a backup from **Parent admin → Backup**. Then, from the folder containing `docker-compose.yml`, run:
 
 ```sh
 docker compose pull
@@ -101,7 +101,7 @@ Legacy plaintext passwords and PINs are converted to salted scrypt hashes during
 
 ## Backup and recovery
 
-Use **Admin → Settings → Data** to download a complete JSON backup. Restoring a backup first copies the current database to `db.json.bak`. Keep external copies of important backups; the `.bak` file only protects the most recent migration or restore operation.
+Use **Parent admin → Backup** to download a complete JSON backup. Restoring a backup first copies the current database to `db.json.bak`. JSON backups omit the admin password hash, family board password hash, and session secrets, while retaining salted user PIN hashes so member PINs survive restore—store backups privately. Keep external copies of important backups; the `.bak` file only protects the most recent migration or restore operation.
 
 If the admin password is lost, choose **Forgot admin password?** on the admin sign-in screen and send a recovery code to the Docker logs. View it from the Docker host with:
 
@@ -113,9 +113,9 @@ Enter the code and a new password on the sign-in screen within 10 minutes. Recov
 
 ## Security notes
 
-Routioneer is designed for self-hosting. Family Space can optionally be protected from **Admin → Settings → General** with a password that is separate from the admin password. Protection is strongly recommended before exposing Routioneer to the public internet, but can remain off when the app is only reachable on a trusted private network behind a firewall. Its HTTP-only, same-site session is remembered for 30 days on each signed-in device and is invalidated immediately when the Family Space password changes. Admin sessions also use an HTTP-only, same-site cookie. User sessions are short-lived and scoped to one user. Login attempts are rate-limited, inputs are validated on the server, and household real-time data is only sent to authorized Family Space or admin sessions when protection is enabled.
+Routioneer is designed for self-hosting. The family board can optionally be protected from **Parent admin → Schedule & General** with a password that is separate from the admin password. Protection is strongly recommended before exposing Routioneer to the public internet, but can remain off when the app is only reachable on a trusted private network behind a firewall. Its HTTP-only, same-site session is remembered for 30 days on each signed-in device and is invalidated immediately when the family board password changes or the device signs out. Admin sessions also use an HTTP-only, same-site cookie and are rotated when the admin password changes. User sessions are short-lived and scoped to one user. Login attempts are rate-limited, inputs are validated on the server, and household real-time data is only sent to authorized family board or admin sessions when protection is enabled.
 
-For access over the public internet, place Routioneer behind a maintained HTTPS reverse proxy and follow normal network-hardening practices.
+For access over the public internet, place Routioneer behind a maintained HTTPS reverse proxy, set `TRUST_PROXY=1` (matching your proxy hop count), and follow normal network-hardening practices.
 
 ## License
 

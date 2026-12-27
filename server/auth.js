@@ -24,7 +24,8 @@ export async function verifySecret(secret, stored) {
 }
 
 export function createToken(payload, secret, lifetimeSeconds) {
-  const body = Buffer.from(JSON.stringify({ ...payload, exp: Date.now() + lifetimeSeconds * 1000 })).toString('base64url')
+  const jti = randomBytes(8).toString('hex')
+  const body = Buffer.from(JSON.stringify({ ...payload, jti, exp: Date.now() + lifetimeSeconds * 1000 })).toString('base64url')
   const signature = createHmac('sha256', secret).update(body).digest('base64url')
   return `${body}.${signature}`
 }
@@ -42,6 +43,30 @@ export function verifyToken(token, secret, expectedScope) {
     return payload && Number.isFinite(payload.exp) && payload.exp > Date.now() && payload.scope === expectedScope ? payload : null
   } catch {
     return null
+  }
+}
+
+export function createSessionRevoker() {
+  const revoked = new Map()
+  const prune = (now = Date.now()) => {
+    for (const [key, exp] of revoked) {
+      if (exp <= now) revoked.delete(key)
+    }
+  }
+  const keyFor = (token, payload) => payload?.jti || createHash('sha256').update(String(token)).digest('base64url')
+  return {
+    revoke(token, payload) {
+      if (!token) return
+      prune()
+      const exp = Number.isFinite(payload?.exp) ? payload.exp : Date.now() + 30 * 24 * 60 * 60 * 1000
+      revoked.set(keyFor(token, payload), exp)
+    },
+    isRevoked(token, payload) {
+      if (!token) return false
+      prune()
+      const exp = revoked.get(keyFor(token, payload))
+      return typeof exp === 'number' && exp > Date.now()
+    },
   }
 }
 

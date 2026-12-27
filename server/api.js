@@ -14,7 +14,7 @@ const setupSchema = z.object({ applicationName: z.string().trim().min(1).max(80)
 const nonEmptyPatch = (schema) => schema.partial().refine((value) => Object.keys(value).length > 0, 'Provide at least one field to update.')
 const settingsSchema = nonEmptyPatch(z.object({
   applicationName: z.string().trim().min(1).max(80),
-  password: z.string().max(200).optional(),
+  password: z.string().max(200).refine((value) => !value || value.length >= 8, 'Use at least 8 characters for the admin password.').optional(),
   timeZone,
   darkMode: z.boolean(),
   familyPassword: z.string().max(200).refine((value) => !value || value.length >= 8, 'Use at least 8 characters for the Family Space password.').optional(),
@@ -35,12 +35,32 @@ const chorePatchSchema = nonEmptyPatch(choreSchema)
 const adminCookieNames = ['routioneer_admin', 'expressacc_admin']
 const familyCookieNames = ['routioneer_family', 'expressacc_family']
 
-function hasValidSession(cookieHeader, names, secret, scope) {
-  return names.some((name) => verifyToken(readCookie(cookieHeader, name), secret, scope))
+function hasValidSession(cookieHeader, names, secret, scope, sessionRevoker) {
+  return names.some((name) => {
+    const token = readCookie(cookieHeader, name)
+    const payload = verifyToken(token, secret, scope)
+    return Boolean(payload && !sessionRevoker?.isRevoked(token, payload))
+  })
+}
+
+function revokeCookieSessions(cookieHeader, names, secret, scope, sessionRevoker) {
+  if (!sessionRevoker) return
+  for (const name of names) {
+    const token = readCookie(cookieHeader, name)
+    if (!token) continue
+    const payload = verifyToken(token, secret, scope)
+    if (payload) sessionRevoker.revoke(token, payload)
+  }
 }
 
 function clearCookies(names) {
   return names.map((name) => `${name}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`)
+}
+
+function issueAdminCookie(response, request, secret) {
+  const token = createToken({ scope: 'admin' }, secret, 12 * 60 * 60)
+  const secure = request.secure || process.env.COOKIE_SECURE === 'true'
+  response.setHeader('Set-Cookie', `routioneer_admin=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure ? '; Secure' : ''}`)
 }
 
 function asyncRoute(handler) {
@@ -51,7 +71,7 @@ function getBearer(request) {
   return request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : null
 }
 
-export function createApiRouter({ service, notify, recoveryLogger = console.warn }) {
+export function createApiRouter({ service, notify, sessionRevoker, recoveryLogger = console.warn }) {
   const router = Router()
   const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false })
   const recoveryRequestLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false })
@@ -59,12 +79,12 @@ export function createApiRouter({ service, notify, recoveryLogger = console.warn
   let pendingRecovery = null
 
   const requireAdmin = (request, _response, next) => {
-    if (!hasValidSession(request.headers.cookie, adminCookieNames, service.settings.sessionSecret, 'admin')) return next(new AppError(401, 'Admin sign-in required.'))
+    if (!hasValidSession(request.headers.cookie, adminCookieNames, service.settings.sessionSecret, 'admin', sessionRevoker)) return next(new AppError(401, 'Admin sign-in required.'))
     next()
   }
   const hasFamilySession = (request) => {
     if (!service.isFamilySpaceProtected()) return true
-    return hasValidSession(request.headers.cookie, familyCookieNames, service.settings.familySessionSecret, 'family')
+    return hasValidSession(request.headers.cookie, familyCookieNames, service.settings.familySessionSecret, 'family', sessionRevoker)
   }
   const requireFamily = (request, _response, next) => {
     if (!hasFamilySession(request)) return next(new AppError(401, 'Family Space sign-in required.'))
@@ -75,15 +95,15 @@ export function createApiRouter({ service, notify, recoveryLogger = console.warn
     if (!payload || payload.userId !== request.params.userId) return next(new AppError(401, 'Please enter the user PIN again.'))
     next()
   }
-  const changed = (handler) => asyncRoute(async (request, response) => {
+  const changed = (handler, meta = {}) => asyncRoute(async (request, response) => {
     const result = await handler(request, response)
-    notify()
+    notify(meta)
     if (!response.headersSent) response.json(result)
   })
 
   router.get('/health', (_request, response) => response.json({ ok: true }))
   router.get('/status', (_request, response) => response.json(service.status()))
-  router.post('/setup', loginLimiter, changed(async (request) => service.setup(setupSchema.parse(request.body))))
+  router.post('/setup', loginLimiter, changed(async (request) => service.setup(setupSchema.parse(request.body)), { publicStatusChanged: true }))
   router.get('/state', requireFamily, asyncRoute(async (_request, response) => response.json(await service.getPublicState())))
 
   router.get('/family/me', (request, response) => {
@@ -99,17 +119,17 @@ export function createApiRouter({ service, notify, recoveryLogger = console.warn
     response.setHeader('Set-Cookie', `routioneer_family=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure ? '; Secure' : ''}`)
     response.json({ authenticated: true, protected: true })
   }))
-  router.post('/family/logout', (_request, response) => {
+  router.post('/family/logout', (request, response) => {
+    revokeCookieSessions(request.headers.cookie, familyCookieNames, service.settings.familySessionSecret, 'family', sessionRevoker)
     response.setHeader('Set-Cookie', clearCookies(familyCookieNames))
+    notify({ authChanged: true })
     response.json({ authenticated: false })
   })
 
   router.post('/admin/login', loginLimiter, asyncRoute(async (request, response) => {
     const password = z.object({ password: z.string().min(1).max(200) }).parse(request.body).password
     if (!(await service.verifyAdmin(password))) throw new AppError(401, 'Incorrect admin password.')
-    const token = createToken({ scope: 'admin' }, service.settings.sessionSecret, 12 * 60 * 60)
-    const secure = request.secure || process.env.COOKIE_SECURE === 'true'
-    response.setHeader('Set-Cookie', `routioneer_admin=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure ? '; Secure' : ''}`)
+    issueAdminCookie(response, request, service.settings.sessionSecret)
     response.json({ authenticated: true })
   }))
   router.post('/admin/recovery/request', recoveryRequestLimiter, (request, response, next) => {
@@ -141,16 +161,23 @@ export function createApiRouter({ service, notify, recoveryLogger = console.warn
     if (!recoveryCodeMatches(input.code, pendingRecovery.digest)) throw new AppError(401, 'The recovery code is invalid or has expired.')
     pendingRecovery = null
     await service.resetAdminPassword(input.password)
-    notify()
+    notify({ authChanged: true })
     response.json({ reset: true })
   }))
-  router.post('/admin/logout', (_request, response) => {
+  router.post('/admin/logout', (request, response) => {
+    revokeCookieSessions(request.headers.cookie, adminCookieNames, service.settings.sessionSecret, 'admin', sessionRevoker)
     response.setHeader('Set-Cookie', clearCookies(adminCookieNames))
+    notify({ authChanged: true })
     response.json({ authenticated: false })
   })
   router.get('/admin/me', requireAdmin, (_request, response) => response.json({ authenticated: true }))
   router.get('/admin/state', requireAdmin, asyncRoute(async (_request, response) => response.json(await service.getAdminState())))
-  router.patch('/admin/settings', requireAdmin, changed(async (request) => service.updateSettings(settingsSchema.parse(request.body))))
+  router.patch('/admin/settings', requireAdmin, changed(async (request, response) => {
+    const input = settingsSchema.parse(request.body)
+    const updated = await service.updateSettings(input)
+    if (input.password) issueAdminCookie(response, request, service.settings.sessionSecret)
+    return updated
+  }, { publicStatusChanged: true, authChanged: true }))
   router.put('/admin/users', requireAdmin, changed(async (request) => service.saveUsers(usersSchema.parse(request.body))))
   router.put('/admin/items', requireAdmin, changed(async (request) => service.saveItems(itemsSchema.parse(request.body))))
   router.put('/admin/chores', requireAdmin, changed(async (request) => service.saveChores(choresSchema.parse(request.body))))
@@ -172,6 +199,7 @@ export function createApiRouter({ service, notify, recoveryLogger = console.warn
     return service.setTime(request.params.userId, timeRemainingSeconds)
   }))
   router.post('/admin/users/:userId/time/reset', requireAdmin, changed(async (request) => service.resetTime(request.params.userId)))
+  router.post('/admin/users/:userId/checkin', requireAdmin, changed(async (request) => service.checkin(id.parse(request.params.userId), { byAdmin: true })))
   router.post('/admin/completions/:completionId/review', requireAdmin, changed(async (request) => {
     const status = z.object({ status: z.enum(['approved', 'rejected']) }).parse(request.body).status
     return service.reviewCompletion(request.params.completionId, status)
@@ -181,7 +209,7 @@ export function createApiRouter({ service, notify, recoveryLogger = console.warn
     response.setHeader('Content-Disposition', `attachment; filename="routioneer-backup-${new Date().toISOString().slice(0, 10)}.json"`)
     response.json(service.exportData())
   })
-  router.post('/admin/import', requireAdmin, changed(async (request) => service.importData(request.body)))
+  router.post('/admin/import', requireAdmin, changed(async (request) => service.importData(request.body), { publicStatusChanged: true }))
 
   router.post('/users/:userId/unlock', requireFamily, loginLimiter, asyncRoute(async (request, response) => {
     const pin = z.object({ pin: z.string().max(20).default('') }).parse(request.body).pin

@@ -5,11 +5,24 @@ import { emptyDatabase, weekdays } from './database.js'
 const MAX_USERS = 100
 const MAX_ITEMS = 250
 const MAX_CHORES = 250
+const COMPLETION_RETENTION_DAYS = 90
+const MAX_RESOLVED_COMPLETIONS = 1000
+const VALID_RECURRENCES = new Set(['once', 'daily', 'weekly'])
 
 export class AppError extends Error {
   constructor(status, message) {
     super(message)
     this.status = status
+  }
+}
+
+function isValidTimeZone(value) {
+  if (typeof value !== 'string' || !value) return false
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value })
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -32,6 +45,21 @@ function weekKey(dayKey) {
 function log(data, type, message, details = {}) {
   data.activity.unshift({ id: randomUUID(), type, message, details, createdAt: new Date().toISOString() })
   data.activity = data.activity.slice(0, 500)
+}
+
+function pruneChoreCompletions(data, now = new Date()) {
+  const cutoffMs = now.getTime() - COMPLETION_RETENTION_DAYS * 24 * 60 * 60 * 1000
+  const onceChoreIds = new Set(data.chores.filter((chore) => chore.recurrence === 'once').map((chore) => chore.id))
+  let resolvedKept = 0
+  data.choreCompletions = data.choreCompletions.filter((entry) => {
+    if (entry.status === 'pending') return true
+    if (onceChoreIds.has(entry.choreId)) return true
+    const timestamp = Date.parse(entry.reviewedAt || entry.submittedAt || '')
+    if (Number.isFinite(timestamp) && timestamp < cutoffMs) return false
+    if (resolvedKept >= MAX_RESOLVED_COMPLETIONS) return false
+    resolvedKept += 1
+    return true
+  })
 }
 
 function publicUser(user, data, now = new Date()) {
@@ -65,6 +93,11 @@ function adminUser(user, data) {
   }
 }
 
+function needsDailyReset(data, now = new Date()) {
+  const today = localDate(now, data.settings.timeZone)
+  return data.users.some((user) => user.timeDate !== today.key)
+}
+
 function resetDayIfNeeded(data, now = new Date()) {
   const today = localDate(now, data.settings.timeZone)
   let changed = false
@@ -75,7 +108,9 @@ function resetDayIfNeeded(data, now = new Date()) {
     const checkout = data.checkouts.find((entry) => entry.userId === user.id)
     const item = checkout && data.items.find((entry) => entry.id === checkout.itemId)
     if (checkout && item?.isTimed) {
-      checkout.checkedOutAt = now.toISOString()
+      data.checkouts = data.checkouts.filter((entry) => entry.id !== checkout.id)
+      log(data, 'checkin', `Auto-returned ${item.name} for ${user.name} at day rollover`, { userId: user.id, itemId: item.id })
+    } else if (checkout) {
       checkout.remainingAtCheckout = user.timeRemainingSeconds
     }
     changed = true
@@ -95,6 +130,19 @@ function reconcileUser(data, user, now = new Date()) {
     user.timeRemainingSeconds = Math.max(0, checkout.remainingAtCheckout - Math.floor((now - new Date(checkout.checkedOutAt)) / 1000))
     checkout.remainingAtCheckout = user.timeRemainingSeconds
     checkout.checkedOutAt = now.toISOString()
+  }
+}
+
+function reconcileItemTimingChange(data, item, nextIsTimed, now = new Date()) {
+  const checkout = data.checkouts.find((entry) => entry.itemId === item.id)
+  if (!checkout || Boolean(item.isTimed) === Boolean(nextIsTimed)) return
+  const user = data.users.find((entry) => entry.id === checkout.userId)
+  if (!user) return
+  if (item.isTimed && !nextIsTimed) {
+    reconcileUser(data, user, now)
+  } else if (!item.isTimed && nextIsTimed) {
+    checkout.checkedOutAt = now.toISOString()
+    checkout.remainingAtCheckout = user.timeRemainingSeconds
   }
 }
 
@@ -133,11 +181,51 @@ function sanitizedSettings(settings) {
 function validateBackup(input) {
   if (!input || typeof input !== 'object' || (!input.settings && !input.adminSettings)) throw new AppError(400, 'This does not look like a Routioneer backup.')
   if (input.meta?.version === 2) {
-    if (typeof input.settings?.applicationName !== 'string') throw new AppError(400, 'The backup has invalid settings.')
-    const validUsers = Array.isArray(input.users) && input.users.every((user) => typeof user.id === 'string' && typeof user.name === 'string')
-    const validItems = Array.isArray(input.items) && input.items.every((item) => typeof item.id === 'string' && typeof item.name === 'string')
-    const validCollections = ['checkouts', 'chores', 'choreCompletions', 'activity'].every((key) => input[key] === undefined || Array.isArray(input[key]))
-    if (!validUsers || !validItems || !validCollections) throw new AppError(400, 'The backup contains invalid application data.')
+    if (typeof input.settings?.applicationName !== 'string' || !input.settings.applicationName.trim() || input.settings.applicationName.length > 80) {
+      throw new AppError(400, 'The backup has invalid settings.')
+    }
+    if (input.settings.timeZone !== undefined && !isValidTimeZone(input.settings.timeZone)) {
+      throw new AppError(400, 'The backup contains an invalid time zone.')
+    }
+    if (input.settings.kioskTimeoutSeconds !== undefined) {
+      const timeout = Number(input.settings.kioskTimeoutSeconds)
+      if (!Number.isInteger(timeout) || timeout < 5 || timeout > 3600) {
+        throw new AppError(400, 'The backup contains an invalid kiosk timeout.')
+      }
+    }
+    if (input.settings.dailyTimeMinutes !== undefined) {
+      if (!input.settings.dailyTimeMinutes || typeof input.settings.dailyTimeMinutes !== 'object') {
+        throw new AppError(400, 'The backup contains invalid daily time limits.')
+      }
+      for (const day of weekdays) {
+        const minutes = input.settings.dailyTimeMinutes[day]
+        if (minutes !== undefined && (!Number.isFinite(Number(minutes)) || Number(minutes) < 0 || Number(minutes) > 1440)) {
+          throw new AppError(400, 'The backup contains invalid daily time limits.')
+        }
+      }
+    }
+    const validUsers = Array.isArray(input.users)
+      && input.users.length <= MAX_USERS
+      && input.users.every((user) => user && typeof user.id === 'string' && user.id.length > 0 && typeof user.name === 'string' && user.name.trim().length > 0)
+    const validItems = Array.isArray(input.items)
+      && input.items.length <= MAX_ITEMS
+      && input.items.every((item) => item && typeof item.id === 'string' && item.id.length > 0 && typeof item.name === 'string' && item.name.trim().length > 0)
+    const validChores = input.chores === undefined || (
+      Array.isArray(input.chores)
+      && input.chores.length <= MAX_CHORES
+      && input.chores.every((chore) => chore && typeof chore.id === 'string' && chore.id.length > 0 && typeof chore.title === 'string' && chore.title.trim().length > 0 && VALID_RECURRENCES.has(chore.recurrence))
+    )
+    const validCollections = ['checkouts', 'choreCompletions', 'activity'].every(
+      (key) => input[key] === undefined || (Array.isArray(input[key]) && input[key].every((entry) => entry && typeof entry === 'object')),
+    )
+    if (!validUsers || !validItems || !validChores || !validCollections) throw new AppError(400, 'The backup contains invalid application data.')
+  } else {
+    if (input.users !== undefined && (!Array.isArray(input.users) || input.users.length > MAX_USERS)) {
+      throw new AppError(400, 'The backup contains invalid user data.')
+    }
+    if (input.items !== undefined && (!Array.isArray(input.items) || input.items.length > MAX_ITEMS)) {
+      throw new AppError(400, 'The backup contains invalid item data.')
+    }
   }
 }
 
@@ -145,8 +233,11 @@ export function createService(database) {
   const state = () => database.read()
 
   async function ensureDailyReset() {
-    const data = state()
-    if (resetDayIfNeeded(data)) await database.transaction(() => {})
+    if (needsDailyReset(state())) {
+      await database.transaction((data) => {
+        resetDayIfNeeded(data)
+      })
+    }
   }
 
   async function getPublicState() {
@@ -263,7 +354,10 @@ export function createService(database) {
         if (input.dailyTimeMinutes !== undefined) {
           data.settings.dailyTimeMinutes = Object.fromEntries(weekdays.map((day) => [day, Number(input.dailyTimeMinutes[day] || 0)]))
         }
-        if (passwordHash) data.settings.passwordHash = passwordHash
+        if (passwordHash) {
+          data.settings.passwordHash = passwordHash
+          data.settings.sessionSecret = randomBytes(32).toString('base64url')
+        }
         if (input.clearFamilyPassword) {
           data.settings.familyPasswordHash = ''
           data.settings.familySessionSecret = randomBytes(32).toString('base64url')
@@ -347,10 +441,24 @@ export function createService(database) {
         const ids = new Set(prepared.map((user) => user.id).filter(Boolean))
         for (const old of data.users.filter((user) => !ids.has(user.id))) {
           if (data.checkouts.some((checkout) => checkout.userId === old.id)) throw new AppError(409, `${old.name} must check in before being deleted.`)
+          if (data.choreCompletions.some((completion) => completion.userId === old.id && completion.status === 'pending')) {
+            throw new AppError(409, `${old.name} has a pending chore submission. Review it before deleting this user.`)
+          }
+          const assignedItems = data.items.filter((item) => item.assignedUserIds?.includes(old.id)).map((item) => `item “${item.name}”`)
+          const assignedChores = data.chores.filter((chore) => chore.assignedUserIds?.includes(old.id)).map((chore) => `chore “${chore.title}”`)
+          const assignments = [...assignedItems, ...assignedChores]
+          if (assignments.length) {
+            throw new AppError(409, `${old.name} is still assigned to ${assignments.join(', ')}. Remove the user from those assignments before deleting.`)
+          }
         }
         for (const input of prepared) {
           const existing = data.users.find((user) => user.id === input.id)
-          if (existing && input.checkoutEnabled === false && data.checkouts.some((checkout) => checkout.userId === existing.id)) {
+          if (!existing) continue
+          const hasCheckout = data.checkouts.some((checkout) => checkout.userId === existing.id)
+          if (input.disabled === true && hasCheckout) {
+            throw new AppError(409, `${existing.name} must check in before being disabled.`)
+          }
+          if (input.checkoutEnabled === false && hasCheckout) {
             throw new AppError(409, `${existing.name} must check in before checkout access can be turned off.`)
           }
         }
@@ -392,11 +500,19 @@ export function createService(database) {
 
     async updateItem(itemId, input) {
       return database.transaction((data) => {
+        resetDayIfNeeded(data)
         const item = data.items.find((entry) => entry.id === itemId)
         if (!item) throw new AppError(404, 'Item not found.')
+        const isCheckedOut = data.checkouts.some((checkout) => checkout.itemId === item.id)
+        if (input.disabled === true && isCheckedOut) {
+          throw new AppError(409, `${item.name} must be checked in before being disabled.`)
+        }
+        if (input.isTimed !== undefined) {
+          reconcileItemTimingChange(data, item, Boolean(input.isTimed))
+          item.isTimed = Boolean(input.isTimed)
+        }
         if (input.name !== undefined) item.name = input.name.trim()
         if (input.description !== undefined) item.description = input.description.trim()
-        if (input.isTimed !== undefined) item.isTimed = Boolean(input.isTimed)
         if (input.disabled !== undefined) item.disabled = Boolean(input.disabled)
         if (input.assignedUserIds !== undefined) item.assignedUserIds = input.assignedUserIds
         log(data, 'items', `Item updated: ${item.name}`, { itemId: item.id })
@@ -420,9 +536,18 @@ export function createService(database) {
 
     async saveItems(items) {
       return database.transaction((data) => {
+        resetDayIfNeeded(data)
         const ids = new Set(items.map((item) => item.id).filter(Boolean))
         for (const old of data.items.filter((item) => !ids.has(item.id))) {
           if (data.checkouts.some((checkout) => checkout.itemId === old.id)) throw new AppError(409, `${old.name} must be checked in before being deleted.`)
+        }
+        for (const input of items) {
+          const existing = data.items.find((item) => item.id === input.id)
+          if (!existing) continue
+          if (input.disabled === true && data.checkouts.some((checkout) => checkout.itemId === existing.id)) {
+            throw new AppError(409, `${existing.name} must be checked in before being disabled.`)
+          }
+          reconcileItemTimingChange(data, existing, Boolean(input.isTimed))
         }
         data.items = items.map((input) => {
           const existing = data.items.find((item) => item.id === input.id)
@@ -491,6 +616,12 @@ export function createService(database) {
 
     async saveChores(chores) {
       return database.transaction((data) => {
+        const ids = new Set(chores.map((chore) => chore.id).filter(Boolean))
+        for (const old of data.chores.filter((chore) => !ids.has(chore.id))) {
+          if (data.choreCompletions.some((completion) => completion.choreId === old.id && completion.status === 'pending')) {
+            throw new AppError(409, `${old.title} has a pending submission. Review it before deleting this chore.`)
+          }
+        }
         data.chores = chores.map((input) => {
           const existing = data.chores.find((chore) => chore.id === input.id)
           return {
@@ -603,15 +734,20 @@ export function createService(database) {
       })
     },
 
-    async checkin(userId) {
+    async checkin(userId, { byAdmin = false } = {}) {
       return database.transaction((data) => {
+        resetDayIfNeeded(data)
         const user = data.users.find((entry) => entry.id === userId)
         const checkout = data.checkouts.find((entry) => entry.userId === userId)
         if (!user || !checkout) throw new AppError(404, 'No checked-out item was found.')
         const item = data.items.find((entry) => entry.id === checkout.itemId)
         reconcileUser(data, user)
         data.checkouts = data.checkouts.filter((entry) => entry.id !== checkout.id)
-        log(data, 'checkin', `${user.name} checked in ${item?.name || 'an item'}`, { userId, itemId: item?.id })
+        const itemName = item?.name || 'an item'
+        const message = byAdmin
+          ? `Returned ${itemName} for ${user.name} (admin)`
+          : `${user.name} checked in ${itemName}`
+        log(data, 'checkin', message, { userId, itemId: item?.id, byAdmin })
         return publicUser(user, data)
       })
     },
@@ -628,6 +764,7 @@ export function createService(database) {
         }
         const completion = { id: randomUUID(), userId, choreId, periodKey, status: 'pending', submittedAt: new Date().toISOString(), reviewedAt: null }
         data.choreCompletions.unshift(completion)
+        pruneChoreCompletions(data)
         log(data, 'chore', `${user.name} submitted “${chore.title}” for approval`, { completionId: completion.id })
         return completion
       })
@@ -679,6 +816,7 @@ export function createService(database) {
           const checkout = data.checkouts.find((entry) => entry.userId === user.id)
           if (checkout) checkout.remainingAtCheckout = user.timeRemainingSeconds
         }
+        pruneChoreCompletions(data)
         log(data, 'chore', `${chore?.title || 'Chore'} ${status} for ${user?.name || 'user'}`, { completionId })
         return completion
       })
@@ -728,18 +866,28 @@ export function createService(database) {
       const currentFamilyHash = state().settings.familyPasswordHash
       const currentFamilySecret = state().settings.familySessionSecret
       await database.backup()
-      const replacement = await database.replace(input)
-      replacement.settings.passwordHash = currentHash
-      replacement.settings.sessionSecret = currentSecret
-      replacement.settings.familyPasswordHash = currentFamilyHash
-      replacement.settings.familySessionSecret = currentFamilySecret
-      replacement.meta.version = 2
-      await database.transaction((data) => log(data, 'import', 'Database restored from backup'))
+      await database.replace(input, (replacement) => {
+        replacement.settings.passwordHash = currentHash
+        replacement.settings.sessionSecret = currentSecret
+        replacement.settings.familyPasswordHash = currentFamilyHash
+        replacement.settings.familySessionSecret = currentFamilySecret
+        replacement.meta.version = 2
+        log(replacement, 'import', 'Database restored from backup')
+      })
       return this.getAdminState()
+    },
+
+    hasActiveTimedCheckout() {
+      const data = state()
+      return data.checkouts.some((checkout) => data.items.find((item) => item.id === checkout.itemId)?.isTimed)
+    },
+
+    needsDailyReset() {
+      return needsDailyReset(state())
     },
 
     createEmptyDatabase: emptyDatabase,
   }
 }
 
-export { localDate, publicUser, resetDayIfNeeded }
+export { localDate, pruneChoreCompletions, publicUser, resetDayIfNeeded }

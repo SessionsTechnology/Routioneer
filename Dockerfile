@@ -4,11 +4,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY client/package.json ./client/package.json
 RUN npm ci
-COPY index.js ./index.js
-COPY server ./server
-COPY test ./test
 COPY client ./client
-RUN npm run check
+RUN npm run build
 
 FROM node:24-alpine AS production-dependencies
 

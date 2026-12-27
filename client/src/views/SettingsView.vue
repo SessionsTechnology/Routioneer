@@ -41,12 +41,12 @@
         <div v-for="user in users" :key="user.id" class="entry-card">
           <div class="user-grid">
             <div class="field">
-              <label class="field-label">Name</label>
-              <input v-model="user.name" :disabled="isEntryBusy(user)" type="text" class="input input--sm" />
+              <label class="field-label" :for="`user-name-${user.id}`">Name</label>
+              <input :id="`user-name-${user.id}`" v-model="user.name" :disabled="isEntryBusy(user)" type="text" class="input input--sm" />
             </div>
             <div class="field">
-              <label class="field-label">{{ user.hasPin ? 'New PIN (optional)' : 'PIN (optional)' }}</label>
-              <input v-model="user.pin" :disabled="isEntryBusy(user)" type="password" inputmode="numeric" class="input input--sm" :placeholder="user.hasPin ? 'PIN set' : 'No PIN'" />
+              <label class="field-label" :for="`user-pin-${user.id}`">{{ user.hasPin ? 'New PIN (optional)' : 'PIN (optional)' }}</label>
+              <input :id="`user-pin-${user.id}`" v-model="user.pin" :disabled="isEntryBusy(user)" type="password" inputmode="numeric" class="input input--sm" :placeholder="user.hasPin ? 'PIN set' : 'No PIN'" />
             </div>
           </div>
 
@@ -73,10 +73,11 @@
             </div>
 
             <div class="entry-actions">
+              <span v-if="isEntryDirty('users', user)" class="tag tag-amber">Unsaved</span>
               <button v-if="user.hasPin" type="button" class="btn btn-ghost btn-sm" :disabled="isEntryBusy(user)" @click="clearUserPin(user)">
                 Remove PIN
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" :disabled="isEntryBusy(user)" @click="saveEntry('users', user)">
+              <button type="button" class="btn btn-sm" :class="isEntryDirty('users', user) ? 'btn-primary' : 'btn-secondary'" :disabled="isEntryBusy(user)" @click="saveEntry('users', user)">
                 Save
               </button>
               <button type="button" class="btn btn-danger-soft btn-sm" :disabled="isEntryBusy(user)" @click="requestRemove('users', user)">
@@ -139,20 +140,20 @@
         <div v-for="item in items" :key="item.id" class="entry-card">
           <div class="user-grid">
             <div class="field">
-              <label class="field-label">Item name</label>
-              <input v-model="item.name" :disabled="isEntryBusy(item)" type="text" class="input input--sm" />
+              <label class="field-label" :for="`item-name-${item.id}`">Item name</label>
+              <input :id="`item-name-${item.id}`" v-model="item.name" :disabled="isEntryBusy(item)" type="text" class="input input--sm" />
             </div>
             <div class="field">
-              <label class="field-label">Note</label>
-              <input v-model="item.description" :disabled="isEntryBusy(item)" type="text" class="input input--sm" placeholder="Optional" />
+              <label class="field-label" :for="`item-desc-${item.id}`">Note</label>
+              <input :id="`item-desc-${item.id}`" v-model="item.description" :disabled="isEntryBusy(item)" type="text" class="input input--sm" placeholder="Optional" />
             </div>
           </div>
 
-          <div v-if="assignableUsers.length" class="assignee-picker">
+          <div v-if="assignableUsersFor(item).length" class="assignee-picker">
             <span class="subtle">Who can borrow (none = everyone):</span>
-            <label v-for="u in assignableUsers" :key="u.id" class="check-label">
+            <label v-for="u in assignableUsersFor(item)" :key="u.id" class="check-label">
               <input v-model="item.assignedUserIds" type="checkbox" :value="u.id" :disabled="isEntryBusy(item)" />
-              {{ u.name }}
+              {{ u.name }}<template v-if="u.disabled"> (disabled)</template>
             </label>
           </div>
 
@@ -178,7 +179,8 @@
               </label>
             </div>
             <div class="entry-actions">
-              <button type="button" class="btn btn-secondary btn-sm" :disabled="isEntryBusy(item)" @click="saveEntry('items', item)">
+              <span v-if="isEntryDirty('items', item)" class="tag tag-amber">Unsaved</span>
+              <button type="button" class="btn btn-sm" :class="isEntryDirty('items', item) ? 'btn-primary' : 'btn-secondary'" :disabled="isEntryBusy(item)" @click="saveEntry('items', item)">
                 Save
               </button>
               <button type="button" class="btn btn-danger-soft btn-sm" :disabled="isEntryBusy(item)" @click="requestRemove('items', item)">
@@ -250,20 +252,20 @@
         <div v-for="chore in chores" :key="chore.id" class="entry-card">
           <div class="chore-grid">
             <div class="field">
-              <label class="field-label">Chore</label>
-              <input v-model="chore.title" :disabled="isEntryBusy(chore)" type="text" class="input input--sm" />
+              <label class="field-label" :for="`chore-title-${chore.id}`">Chore</label>
+              <input :id="`chore-title-${chore.id}`" v-model="chore.title" :disabled="isEntryBusy(chore)" type="text" class="input input--sm" />
             </div>
             <div class="field">
-              <label class="field-label">Details</label>
-              <input v-model="chore.description" :disabled="isEntryBusy(chore)" type="text" class="input input--sm" placeholder="Optional" />
+              <label class="field-label" :for="`chore-desc-${chore.id}`">Details</label>
+              <input :id="`chore-desc-${chore.id}`" v-model="chore.description" :disabled="isEntryBusy(chore)" type="text" class="input input--sm" placeholder="Optional" />
             </div>
             <div class="field">
-              <label class="field-label">Reward (min)</label>
-              <input v-model.number="chore.rewardMinutes" :disabled="isEntryBusy(chore)" type="number" min="0" max="1440" class="input input--sm" />
+              <label class="field-label" :for="`chore-reward-${chore.id}`">Reward (min)</label>
+              <input :id="`chore-reward-${chore.id}`" v-model.number="chore.rewardMinutes" :disabled="isEntryBusy(chore)" type="number" min="0" max="1440" class="input input--sm" />
             </div>
             <div class="field">
-              <label class="field-label">Repeats</label>
-              <select v-model="chore.recurrence" :disabled="isEntryBusy(chore)" class="select select--sm">
+              <label class="field-label" :for="`chore-recurrence-${chore.id}`">Repeats</label>
+              <select :id="`chore-recurrence-${chore.id}`" v-model="chore.recurrence" :disabled="isEntryBusy(chore)" class="select select--sm">
                 <option value="once">One time</option>
                 <option value="daily">Daily</option>
                 <option value="weekly">Weekly</option>
@@ -271,11 +273,11 @@
             </div>
           </div>
 
-          <div v-if="assignableUsers.length" class="assignee-picker">
+          <div v-if="assignableUsersFor(chore).length" class="assignee-picker">
             <span class="subtle">Assigned to (none = everyone):</span>
-            <label v-for="u in assignableUsers" :key="u.id" class="check-label">
+            <label v-for="u in assignableUsersFor(chore)" :key="u.id" class="check-label">
               <input v-model="chore.assignedUserIds" type="checkbox" :value="u.id" :disabled="isEntryBusy(chore)" />
-              {{ u.name }}
+              {{ u.name }}<template v-if="u.disabled"> (disabled)</template>
             </label>
           </div>
 
@@ -290,7 +292,8 @@
               Turned off
             </label>
             <div class="entry-actions">
-              <button type="button" class="btn btn-secondary btn-sm" :disabled="isEntryBusy(chore)" @click="saveEntry('chores', chore)">
+              <span v-if="isEntryDirty('chores', chore)" class="tag tag-amber">Unsaved</span>
+              <button type="button" class="btn btn-sm" :class="isEntryDirty('chores', chore) ? 'btn-primary' : 'btn-secondary'" :disabled="isEntryBusy(chore)" @click="saveEntry('chores', chore)">
                 Save
               </button>
               <button type="button" class="btn btn-danger-soft btn-sm" :disabled="isEntryBusy(chore)" @click="requestRemove('chores', chore)">
@@ -476,6 +479,7 @@
         <h2 class="section-title">Restore backup</h2>
         <p class="muted">Replaces current data with a saved Routioneer JSON backup. Your current admin password stays valid.</p>
         <input
+          ref="backupInput"
           type="file"
           accept="application/json,.json"
           class="input"
@@ -487,7 +491,7 @@
             type="button"
             class="btn btn-danger-soft"
             :disabled="!backupFile || saving || hasEntryOperations || savingDarkMode"
-            @click="restore"
+            @click="restoreDialog = true"
           >
             {{ saving ? 'Restoring…' : 'Restore backup' }}
           </button>
@@ -496,14 +500,31 @@
     </section>
 
     <!-- Delete confirmation modal -->
-    <div v-if="deleteTarget" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="closeDeleteDialog">
+    <div v-if="deleteTarget" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title" @click.self="closeDeleteDialog">
       <div class="modal-panel">
-        <h2 class="modal-title">Delete {{ deleteType }}?</h2>
+        <h2 id="delete-modal-title" class="modal-title">Delete {{ deleteType }}?</h2>
         <p class="muted">Delete “{{ deleteName }}”? This cannot be undone.</p>
         <div class="modal-foot">
           <button type="button" class="btn btn-ghost" :disabled="deleteBusy" @click="closeDeleteDialog">Cancel</button>
           <button type="button" class="btn btn-danger" :disabled="deleteBusy" @click="confirmRemove">
             {{ deleteBusy ? 'Deleting…' : 'Delete' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Restore backup confirmation modal -->
+    <div v-if="restoreDialog" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="restore-modal-title" @click.self="closeRestoreDialog">
+      <div class="modal-panel">
+        <h2 id="restore-modal-title" class="modal-title">Restore this backup?</h2>
+        <p class="muted">
+          Restoring <strong>{{ backupFile?.name }}</strong> will replace all current people, items, chores, checkouts, and settings.
+          A copy of the current database will be saved to <code>db.json.bak</code> first, and your current admin password will stay valid.
+        </p>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" :disabled="saving" @click="closeRestoreDialog">Cancel</button>
+          <button type="button" class="btn btn-danger" :disabled="saving" @click="restore">
+            {{ saving ? 'Restoring…' : 'Replace current data' }}
           </button>
         </div>
       </div>
@@ -524,7 +545,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AdminNav from '../components/AdminNav.vue'
 import { api } from '../lib/api.js'
@@ -542,6 +563,8 @@ const ready = ref(false)
 const saving = ref(false)
 const savingDarkMode = ref(false)
 const backupFile = ref(null)
+const backupInput = ref(null)
+const restoreDialog = ref(false)
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const guessedZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const timeZones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [guessedZone, 'UTC']
@@ -564,6 +587,7 @@ const items = ref([])
 const chores = ref([])
 const toasts = ref([])
 const entryOperations = reactive(new Map())
+const savedSnapshots = reactive(new Map())
 const deleteTarget = ref(null)
 
 const newUser = reactive({ name: '', pin: '', checkoutEnabled: true })
@@ -581,6 +605,11 @@ const deleteBusy = computed(() => Boolean(deleteTarget.value && entryOperation(d
 const deleteType = computed(() => deleteTarget.value ? entryConfig[deleteTarget.value.kind].singular.toLowerCase() : 'entry')
 const deleteName = computed(() => deleteTarget.value?.entry.name || deleteTarget.value?.entry.title || `this ${deleteType.value}`)
 
+function assignableUsersFor(entry) {
+  const assigned = new Set(entry.assignedUserIds || [])
+  return users.value.filter((user) => user.id && (!user.disabled || assigned.has(user.id)))
+}
+
 let nextToastId = 0
 function showToast(text, color = 'success') {
   const id = ++nextToastId
@@ -590,13 +619,43 @@ function showToast(text, color = 'success') {
   }, 3500)
 }
 
-function entryOperation(entry) { return entryOperations.get(entry) || '' }
+function entryKey(entry) { return entry?.id || entry }
+function entryOperation(entry) { return entryOperations.get(entryKey(entry)) || '' }
 function isEntryBusy(entry) { return saving.value || Boolean(entryOperation(entry)) }
 
 const entryConfig = {
   users: { singular: 'Person', collection: users },
   items: { singular: 'Item', collection: items },
   chores: { singular: 'Chore', collection: chores }
+}
+
+function entrySnapshot(kind, entry) {
+  if (kind === 'users') {
+    return JSON.stringify({ name: (entry.name || '').trim(), pin: entry.pin || '' })
+  }
+  if (kind === 'items') {
+    return JSON.stringify({
+      name: (entry.name || '').trim(),
+      description: (entry.description || '').trim(),
+      assignedUserIds: [...(entry.assignedUserIds || [])].sort(),
+    })
+  }
+  return JSON.stringify({
+    title: (entry.title || '').trim(),
+    description: (entry.description || '').trim(),
+    rewardMinutes: Number(entry.rewardMinutes) || 0,
+    recurrence: entry.recurrence,
+    assignedUserIds: [...(entry.assignedUserIds || [])].sort(),
+  })
+}
+
+function rememberSnapshot(kind, entry) {
+  savedSnapshots.set(`${kind}:${entry.id}`, entrySnapshot(kind, entry))
+}
+
+function isEntryDirty(kind, entry) {
+  const saved = savedSnapshots.get(`${kind}:${entry.id}`)
+  return saved !== undefined && saved !== entrySnapshot(kind, entry)
 }
 
 function entryPayload(kind, entry) {
@@ -612,6 +671,10 @@ async function load() {
     users.value = state.users.map((user) => ({ ...user, pin: '', clearPin: false }))
     items.value = state.items.map((item) => ({ ...item, assignedUserIds: [...(item.assignedUserIds || [])] }))
     chores.value = state.chores.map((chore) => ({ ...chore, assignedUserIds: [...(chore.assignedUserIds || [])] }))
+    savedSnapshots.clear()
+    for (const user of users.value) rememberSnapshot('users', user)
+    for (const item of items.value) rememberSnapshot('items', item)
+    for (const chore of chores.value) rememberSnapshot('chores', chore)
   } catch (exception) {
     if (exception.status === 401) return router.replace('/admin/login')
     showToast(exception.message, 'error')
@@ -629,7 +692,9 @@ async function createUserNow() {
       method: 'POST',
       body: { name, pin: newUser.pin.trim() || undefined, checkoutEnabled: newUser.checkoutEnabled, disabled: false }
     })
-    users.value.unshift({ ...saved, pin: '', clearPin: false })
+    const record = { ...saved, pin: '', clearPin: false }
+    users.value.unshift(record)
+    rememberSnapshot('users', record)
     newUser.name = ''
     newUser.pin = ''
     newUser.checkoutEnabled = true
@@ -656,7 +721,9 @@ async function createItemNow() {
         assignedUserIds: [...newItem.assignedUserIds]
       }
     })
-    items.value.unshift({ ...saved, assignedUserIds: [...(saved.assignedUserIds || [])] })
+    const record = { ...saved, assignedUserIds: [...(saved.assignedUserIds || [])] }
+    items.value.unshift(record)
+    rememberSnapshot('items', record)
     newItem.name = ''
     newItem.description = ''
     newItem.isTimed = true
@@ -685,7 +752,9 @@ async function createChoreNow() {
         disabled: false
       }
     })
-    chores.value.unshift({ ...saved, assignedUserIds: [...(saved.assignedUserIds || [])] })
+    const record = { ...saved, assignedUserIds: [...(saved.assignedUserIds || [])] }
+    chores.value.unshift(record)
+    rememberSnapshot('chores', record)
     newChore.title = ''
     newChore.description = ''
     newChore.rewardMinutes = 15
@@ -702,24 +771,28 @@ async function createChoreNow() {
 async function saveEntry(kind, entry) {
   if (isEntryBusy(entry)) return
   const config = entryConfig[kind]
-  entryOperations.set(entry, 'save')
+  const key = entryKey(entry)
+  entryOperations.set(key, 'save')
   try {
     const saved = await api(`/admin/${kind}/${entry.id}`, { method: 'PATCH', body: entryPayload(kind, entry) })
     Object.assign(entry, saved)
     if (kind === 'users') Object.assign(entry, { pin: '', clearPin: false })
+    if (kind === 'items' || kind === 'chores') entry.assignedUserIds = [...(saved.assignedUserIds || [])]
+    rememberSnapshot(kind, entry)
     showToast(`${config.singular} saved.`)
   } catch (exception) {
     showToast(exception.message, 'error')
   } finally {
-    entryOperations.delete(entry)
+    entryOperations.delete(key)
   }
 }
 
 async function saveToggle(kind, entry, field, value) {
   if (isEntryBusy(entry)) return
   const previous = entry[field]
+  const key = entryKey(entry)
   entry[field] = value
-  entryOperations.set(entry, `toggle-${field}`)
+  entryOperations.set(key, `toggle-${field}`)
   try {
     await api(`/admin/${kind}/${entry.id}`, { method: 'PATCH', body: { [field]: value } })
     showToast(`${entryConfig[kind].singular} updated.`)
@@ -727,21 +800,23 @@ async function saveToggle(kind, entry, field, value) {
     entry[field] = previous
     showToast(exception.message, 'error')
   } finally {
-    entryOperations.delete(entry)
+    entryOperations.delete(key)
   }
 }
 
 async function clearUserPin(user) {
   if (!user.id || isEntryBusy(user)) return
-  entryOperations.set(user, 'pin')
+  const key = entryKey(user)
+  entryOperations.set(key, 'pin')
   try {
     await api(`/admin/users/${user.id}`, { method: 'PATCH', body: { clearPin: true } })
     Object.assign(user, { hasPin: false, pin: '', clearPin: false })
+    rememberSnapshot('users', user)
     showToast('PIN removed.')
   } catch (exception) {
     showToast(exception.message, 'error')
   } finally {
-    entryOperations.delete(user)
+    entryOperations.delete(key)
   }
 }
 
@@ -753,21 +828,27 @@ function closeDeleteDialog() {
   if (!deleteBusy.value) deleteTarget.value = null
 }
 
+function closeRestoreDialog() {
+  if (!saving.value) restoreDialog.value = false
+}
+
 async function confirmRemove() {
   const target = deleteTarget.value
   if (!target || isEntryBusy(target.entry)) return
   const config = entryConfig[target.kind]
-  entryOperations.set(target.entry, 'delete')
+  const key = entryKey(target.entry)
+  entryOperations.set(key, 'delete')
   try {
     await api(`/admin/${target.kind}/${target.entry.id}`, { method: 'DELETE' })
     const idx = config.collection.value.indexOf(target.entry)
     if (idx >= 0) config.collection.value.splice(idx, 1)
+    savedSnapshots.delete(`${target.kind}:${target.entry.id}`)
     deleteTarget.value = null
     showToast(`${config.singular} deleted.`)
   } catch (exception) {
     showToast(exception.message, 'error')
   } finally {
-    entryOperations.delete(target.entry)
+    entryOperations.delete(key)
   }
 }
 
@@ -821,10 +902,20 @@ function onFileSelect(event) {
 
 async function restore() {
   if (!backupFile.value || hasEntryOperations.value || savingDarkMode.value) return
+  let parsed
+  try {
+    parsed = JSON.parse(await backupFile.value.text())
+  } catch {
+    showToast('That file is not valid JSON.', 'error')
+    restoreDialog.value = false
+    return
+  }
   saving.value = true
   try {
-    await api('/admin/import', { method: 'POST', body: JSON.parse(await backupFile.value.text()) })
+    await api('/admin/import', { method: 'POST', body: parsed })
     backupFile.value = null
+    if (backupInput.value) backupInput.value.value = ''
+    restoreDialog.value = false
     await load()
     showToast('Backup restored.')
   } catch (exception) {
@@ -834,7 +925,20 @@ async function restore() {
   }
 }
 
-onMounted(load)
+function handleKeydown(event) {
+  if (event.key !== 'Escape') return
+  if (restoreDialog.value) closeRestoreDialog()
+  else if (deleteTarget.value) closeDeleteDialog()
+}
+
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', handleKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleKeydown)
+})
 </script>
 
 <style scoped>

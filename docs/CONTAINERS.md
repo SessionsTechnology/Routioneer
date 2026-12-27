@@ -34,6 +34,7 @@ The Compose file accepts these optional values:
 | --- | --- | --- |
 | `PORT` | `3001` | Port used to open Routioneer from a browser |
 | `TZ` | `America/Chicago` | Time zone used by the container and daily schedules |
+| `TRUST_PROXY` | `false` | Optional Express `trust proxy` setting (set to `1` only behind a trusted reverse proxy) |
 
 Provide values when starting the container:
 
@@ -60,7 +61,7 @@ The container itself is replaceable. Only the data volume and any backups you do
 
 ## Back up the complete data volume
 
-The in-app JSON export is convenient for household records and settings. A complete stopped `/data` archive is the safer backup before a container migration or rollback because it also preserves credential hashes and other installation-only state.
+The in-app JSON export is convenient for household records and settings (it retains salted user PIN hashes while omitting admin/family password hashes and session secrets). A complete stopped `/data` archive is the safer backup before a container migration or rollback because it also preserves admin/family password hashes and other installation-only state.
 
 From the Compose folder, stop Routioneer briefly and stream the volume contents into an archive on the Docker host:
 
@@ -85,7 +86,7 @@ Restoring replaces the current database. Confirm the selected archive name befor
 
 ## Update Routioneer
 
-Before a routine update, open **Parent dashboard → Settings → Data** and select **Download backup**. Store the downloaded JSON file somewhere outside the Docker server. For a version rollback or server migration, also create the complete data-volume archive described above.
+Before a routine update, open **Parent admin → Backup** and select **Download JSON backup**. Store the downloaded JSON file somewhere outside the Docker server. For a version rollback or server migration, also create the complete data-volume archive described above.
 
 From the folder containing `docker-compose.yml`, run:
 
@@ -109,7 +110,7 @@ docker compose up -d
 
 Perform this migration in the existing Compose folder so Docker continues using the same project name and volume.
 
-1. Download a backup from **Parent dashboard → Settings → Data**, then create a complete stopped data-volume archive using the backup procedure above.
+1. Download a backup from **Parent admin → Backup**, then create a complete stopped data-volume archive using the backup procedure above.
 2. Stop the existing container without deleting its volume:
 
    ```sh
@@ -146,7 +147,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Application updates can migrate stored data. Keep a JSON backup from before the update and restore it from **Settings → Data** if the older application cannot use the newer database format.
+Application updates can migrate stored data. Keep a JSON backup from before the update and restore it from **Parent admin → Backup** if the older application cannot use the newer database format.
 
 ## Health checks and logs
 
@@ -194,10 +195,10 @@ The published image and Compose definition use these safeguards:
 - Image metadata links each package back to its source repository and license.
 - GitHub Actions publishes build-provenance attestations with each image.
 
-If Routioneer is available outside a trusted private network, place it behind a maintained HTTPS reverse proxy and enable a separate Family Space password under **Parent dashboard → Settings → General**.
+If Routioneer is available outside a trusted private network, place it behind a maintained HTTPS reverse proxy, set `TRUST_PROXY=1` (matching your proxy hop count), and enable a separate family board password under **Parent admin → Schedule & General**.
 
 ## How images are published
 
-The [container workflow](../.github/workflows/container.yml) builds the Dockerfile for `linux/amd64` and `linux/arm64`, publishes the tags to GitHub Container Registry, and attaches build provenance. It runs for application changes on `main`, matching `v*` tags, and manual workflow dispatches. Documentation- and landing-page-only changes do not rebuild the application image.
+The [container workflow](../.github/workflows/container.yml) runs the test suite and build natively, then builds the Dockerfile for `linux/amd64` and `linux/arm64`, publishes the tags to GitHub Container Registry, and attaches build provenance. It runs for application changes on `main`, matching `v*` tags, and manual workflow dispatches. Documentation- and landing-page-only changes do not rebuild the application image.
 
 The image is linked to the Routioneer repository through Open Container Initiative metadata. The workflow uses GitHub's short-lived `GITHUB_TOKEN`; no long-lived registry password is stored in the repository.

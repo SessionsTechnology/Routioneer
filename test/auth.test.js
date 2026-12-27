@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createRecoveryCode, createToken, hashSecret, readCookie, recoveryCodeDigest, recoveryCodeMatches, verifySecret, verifyToken } from '../server/auth.js'
+import { createRecoveryCode, createSessionRevoker, createToken, hashSecret, readCookie, recoveryCodeDigest, recoveryCodeMatches, verifySecret, verifyToken } from '../server/auth.js'
 
 test('secrets are salted and verified without storing plaintext', async () => {
   const first = await hashSecret('correct horse battery staple')
@@ -17,6 +17,19 @@ test('signed tokens reject tampering and the wrong scope', () => {
   assert.equal(verifyToken(token, 'test-secret', 'admin'), null)
   assert.equal(verifyToken(`${token}x`, 'test-secret', 'user'), null)
   assert.equal(verifyToken(`${token}.extra`, 'test-secret', 'user'), null)
+})
+
+test('session revoker invalidates only the revoked token', () => {
+  const revoker = createSessionRevoker()
+  const first = createToken({ scope: 'family' }, 'secret', 60)
+  const second = createToken({ scope: 'family' }, 'secret', 60)
+  const firstPayload = verifyToken(first, 'secret', 'family')
+  const secondPayload = verifyToken(second, 'secret', 'family')
+  assert.ok(firstPayload.jti && secondPayload.jti && firstPayload.jti !== secondPayload.jti)
+
+  revoker.revoke(first, firstPayload)
+  assert.equal(revoker.isRevoked(first, firstPayload), true)
+  assert.equal(revoker.isRevoked(second, secondPayload), false)
 })
 
 test('malformed credentials fail closed instead of throwing', async () => {

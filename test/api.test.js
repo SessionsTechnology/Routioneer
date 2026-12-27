@@ -273,3 +273,115 @@ test('Family Space uses a separate remembered session and invalidates it when th
   assert.equal((await response.json()).familySpaceProtected, false)
   assert.equal((await fetch(`${base}/state`)).status, 200)
 })
+
+test('admin password change validates length, rotates sessions, and admin can force check-in', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-admin-sec-'))
+  const publicPath = join(directory, 'dist')
+  await mkdir(publicPath, { recursive: true })
+  await writeFile(join(publicPath, 'index.html'), '<!doctype html><title>Routioneer test</title>')
+  const application = await createApplication({ databaseFile: join(directory, 'db.json'), publicPath })
+  await new Promise((resolve) => application.server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${application.server.address().port}/api`
+  t.after(async () => {
+    await application.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+
+  assert.equal(application.app.get('trust proxy'), false)
+
+  await fetch(`${base}/setup`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ applicationName: 'Sec Test', password: 'password123', timeZone: 'UTC' }),
+  })
+  const firstLogin = await fetch(`${base}/admin/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'password123' }),
+  })
+  const secondLogin = await fetch(`${base}/admin/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'password123' }),
+  })
+  const firstCookie = firstLogin.headers.get('set-cookie').split(';')[0]
+  const secondCookie = secondLogin.headers.get('set-cookie').split(';')[0]
+
+  const shortPass = await fetch(`${base}/admin/settings`, {
+    method: 'PATCH', headers: { cookie: firstCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'short' }),
+  })
+  assert.equal(shortPass.status, 400)
+
+  const changedPass = await fetch(`${base}/admin/settings`, {
+    method: 'PATCH', headers: { cookie: firstCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ password: 'brand-new-password' }),
+  })
+  assert.equal(changedPass.status, 200)
+  const refreshedCookie = changedPass.headers.get('set-cookie').split(';')[0]
+  assert.equal((await fetch(`${base}/admin/me`, { headers: { cookie: refreshedCookie } })).status, 200)
+  assert.equal((await fetch(`${base}/admin/me`, { headers: { cookie: firstCookie } })).status, 401)
+  assert.equal((await fetch(`${base}/admin/me`, { headers: { cookie: secondCookie } })).status, 401)
+
+  const user = await (await fetch(`${base}/admin/users`, {
+    method: 'POST', headers: { cookie: refreshedCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Alex' }),
+  })).json()
+  const item = await (await fetch(`${base}/admin/items`, {
+    method: 'POST', headers: { cookie: refreshedCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Switch', isTimed: false }),
+  })).json()
+  await application.service.checkout(user.id, item.id)
+
+  const forcedReturn = await fetch(`${base}/admin/users/${user.id}/checkin`, {
+    method: 'POST', headers: { cookie: refreshedCookie },
+  })
+  assert.equal(forcedReturn.status, 200)
+  assert.equal((await forcedReturn.json()).checkout, null)
+})
+
+test('family logout revokes that session across HTTP and WebSockets without affecting other devices', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-logout-revoke-'))
+  const publicPath = join(directory, 'dist')
+  await mkdir(publicPath, { recursive: true })
+  await writeFile(join(publicPath, 'index.html'), '<!doctype html><title>Routioneer test</title>')
+  const application = await createApplication({ databaseFile: join(directory, 'db.json'), publicPath })
+  await new Promise((resolve) => application.server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${application.server.address().port}`
+  const base = `${origin}/api`
+  t.after(async () => {
+    await application.close()
+    await rm(directory, { recursive: true, force: true })
+  })
+
+  await fetch(`${base}/setup`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ applicationName: 'Revoke Test', password: 'admin-password', timeZone: 'UTC' }),
+  })
+  const adminCookie = (await fetch(`${base}/admin/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'admin-password' }),
+  })).headers.get('set-cookie').split(';')[0]
+  await fetch(`${base}/admin/settings`, {
+    method: 'PATCH', headers: { cookie: adminCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ familyPassword: 'family-password' }),
+  })
+
+  const deviceACookie = (await fetch(`${base}/family/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'family-password' }),
+  })).headers.get('set-cookie').split(';')[0]
+  const deviceBCookie = (await fetch(`${base}/family/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'family-password' }),
+  })).headers.get('set-cookie').split(';')[0]
+
+  const socketA = createSocketClient(origin, { transports: ['websocket'], extraHeaders: { cookie: deviceACookie } })
+  t.after(() => socketA.close())
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Timed out waiting for initial checkout:update.')), 3000)
+    socketA.once('checkout:update', () => { clearTimeout(timeout); resolve() })
+    socketA.once('connect_error', reject)
+  })
+  const locked = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Timed out waiting for family:locked after logout.')), 3000)
+    socketA.once('family:locked', () => { clearTimeout(timeout); resolve() })
+  })
+
+  await fetch(`${base}/family/logout`, { method: 'POST', headers: { cookie: deviceACookie } })
+  await locked
+  assert.equal((await fetch(`${base}/state`, { headers: { cookie: deviceACookie } })).status, 401)
+  assert.equal((await fetch(`${base}/state`, { headers: { cookie: deviceBCookie } })).status, 200)
+})

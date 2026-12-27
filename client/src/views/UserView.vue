@@ -5,8 +5,8 @@
         <h1>Opening profile…</h1>
       </div>
       <div v-else-if="!token">
-        <h1>Enter your PIN</h1>
-        <p>Type or tap the PIN for your profile.</p>
+        <h1>{{ profileName ? `Enter PIN for ${profileName}` : 'Enter your PIN' }}</h1>
+        <p>Type or tap the PIN for this profile.</p>
       </div>
       <div v-else-if="state.user">
         <h1>{{ state.user.name }}</h1>
@@ -166,10 +166,10 @@
                 :id="`checkout-item-${item.id}`"
                 type="button"
                 class="btn btn-primary btn-sm"
-                :disabled="loading || state.checkoutBlocked"
+                :disabled="loading || state.checkoutBlocked || (item.isTimed && state.user.timeRemainingSeconds <= 0)"
                 @click="checkout(item.id)"
               >
-                Check out
+                {{ item.isTimed && state.user.timeRemainingSeconds <= 0 ? 'No time left' : 'Check out' }}
               </button>
             </div>
           </div>
@@ -182,7 +182,7 @@
 </template>
 
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, userApi } from '../lib/api.js'
 import { formatDuration } from '../lib/format.js'
@@ -190,9 +190,10 @@ import { formatDuration } from '../lib/format.js'
 const route = useRoute()
 const router = useRouter()
 const socket = inject('socket')
-const userId = route.params.id
+const userId = computed(() => String(route.params.id || ''))
 const token = ref('')
 const pin = ref('')
+const profileName = ref('')
 const loading = ref(false)
 const error = ref('')
 const message = ref('')
@@ -230,7 +231,8 @@ function handleKeydown(event) {
 async function load() {
   if (!token.value) return
   try {
-    Object.assign(state, await userApi(userId, token.value))
+    Object.assign(state, await userApi(userId.value, token.value))
+    if (state.user?.name) profileName.value = state.user.name
   } catch (exception) {
     if (exception.status === 401) {
       if (await redirectIfFamilySessionExpired()) return
@@ -263,8 +265,9 @@ async function prepareAccess() {
     if (token.value) await load()
     if (!token.value) {
       const publicState = await api('/state')
-      const publicUser = publicState.users.find((user) => user.id === userId)
+      const publicUser = publicState.users.find((user) => user.id === userId.value)
       if (!publicUser) throw new Error('User not found.')
+      profileName.value = publicUser.name
       if (!publicUser.hasPin) await unlock()
     }
   } catch (exception) {
@@ -311,7 +314,7 @@ async function unlock() {
   loading.value = true
   error.value = ''
   try {
-    const result = await api(`/users/${userId}/unlock`, { method: 'POST', body: { pin: pin.value } })
+    const result = await api(`/users/${userId.value}/unlock`, { method: 'POST', body: { pin: pin.value } })
     token.value = result.token
     pin.value = ''
     await load()
@@ -329,7 +332,7 @@ async function act(path, body, success, method = 'POST') {
   loading.value = true
   error.value = ''
   try {
-    await userApi(userId, token.value, path, { method, body })
+    await userApi(userId.value, token.value, path, { method, body })
     message.value = success
     await load()
   } catch (exception) {
@@ -359,6 +362,19 @@ const onTick = (publicState) => {
   const updated = publicState.users.find((u) => u.id === state.user.id)
   if (updated) state.user.timeRemainingSeconds = updated.timeRemainingSeconds
 }
+
+watch(userId, (nextId, prevId) => {
+  if (!nextId || nextId === prevId) return
+  clearProtectedState()
+  pin.value = ''
+  profileName.value = ''
+  error.value = ''
+  message.value = ''
+  accessReady.value = false
+  lastActivityAt = Date.now()
+  scheduleIdleTimeout()
+  void prepareAccess()
+})
 
 onMounted(async () => {
   lastActivityAt = Date.now()

@@ -28,8 +28,29 @@ env:
   IMAGE_NAME: sessionstechnology/routioneer
 
 jobs:
+  check:
+    name: Test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests and production build
+        run: npm run check
+
   publish:
     name: Build and publish
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -164,9 +164,10 @@ export async function createDatabase(databaseFile = process.env.DATABASE_FILE ||
         }
       })
     },
-    async replace(nextData) {
+    async replace(nextData, afterMigrate) {
       return this.transaction(async () => {
         const migratedData = await migrate(structuredClone(nextData))
+        if (afterMigrate) await afterMigrate(migratedData)
         db.data = migratedData
         return db.data
       })
