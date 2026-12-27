@@ -186,6 +186,7 @@ import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import { api, userApi } from '../lib/api.js'
 import { formatDuration } from '../lib/format.js'
+import { useTimerTicks } from '../lib/timers.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -200,6 +201,7 @@ const message = ref('')
 const accessReady = ref(false)
 const idleTimeoutSeconds = ref(30)
 const state = reactive({ user: null, availableItems: [], chores: [], checkoutBlocked: false })
+useTimerTicks(socket, () => [state.user])
 const activityEvents = ['pointerdown', 'keydown', 'touchstart', 'scroll']
 let idleTimer
 let disposed = false

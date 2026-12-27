@@ -945,6 +945,15 @@ export function createService(database) {
       return data.checkouts.some((checkout) => data.items.find((item) => item.id === checkout.itemId)?.isTimed)
     },
 
+    getTimerUpdates() {
+      const data = state()
+      const now = new Date()
+      return data.users.filter((user) => !user.disabled)
+        .map((user) => publicUser(user, data, now))
+        .filter((user) => user.checkout?.item.isTimed)
+        .map((user) => ({ checkoutId: user.checkout.id, timeRemainingSeconds: user.timeRemainingSeconds }))
+    },
+
     needsDailyReset() {
       return needsDailyReset(state())
     },

@@ -386,11 +386,20 @@ test('family logout revokes that session across HTTP and WebSockets without affe
   assert.equal((await fetch(`${base}/state`, { headers: { cookie: deviceBCookie } })).status, 200)
 })
 
-test('midnight rollover refreshes open profiles and the full board', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'routioneer-midnight-'))
+function nextEvent(socket, event) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Missing ' + event)), 5000)
+    socket.once(event, (data) => { clearTimeout(timeout); resolve(data) })
+  })
+}
+
+async function timerFixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'routioneer-timers-'))
   const application = await createApplication({ databaseFile: join(directory, 'db.json') })
-  const { service, database, server } = application
+  const { service, server } = application
+  const clients = []
   t.after(async () => {
+    for (const client of clients) client.close()
     await application.close()
     await rm(directory, { recursive: true, force: true })
   })
@@ -399,18 +408,38 @@ test('midnight rollover refreshes open profiles and the full board', async (t) =
   await service.setTime(user.id, 900)
   await service.checkout(user.id, item.id)
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const client = createSocketClient(`http://127.0.0.1:${server.address().port}`, { transports: ['websocket'] })
-  t.after(() => client.close())
-  const next = (event) => new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Missing ' + event)), 5000)
-    client.once(event, (data) => { clearTimeout(timeout); resolve(data) })
-  })
-  const initial = await next('checkout:update')
+  const connect = (auth = {}) => {
+    const socket = createSocketClient(`http://127.0.0.1:${server.address().port}`, { transports: ['websocket'], auth })
+    clients.push(socket)
+    return socket
+  }
+  return { connect, item, database: application.database }
+}
+
+test('midnight rollover refreshes open profiles and the full board', async (t) => {
+  const { database, connect, item } = await timerFixture(t)
+  const client = connect({ timerTicks: true })
+  const initial = await nextEvent(client, 'checkout:update')
   assert.equal(initial.users[0].checkout.item.id, item.id)
-  const changed = next('state:changed')
-  const updated = next('checkout:update')
+  const changed = nextEvent(client, 'state:changed')
+  const updated = nextEvent(client, 'checkout:update')
   await database.transaction((data) => { data.users[0].timeDate = '2000-01-01' })
   const [, state] = await Promise.all([changed, updated])
   assert.equal(state.users[0].checkout, null)
   assert.equal(state.users[0].timeRemainingSeconds, 0)
+})
+
+test('timer-only updates preserve the full snapshot for older screens', async (t) => {
+  const { connect } = await timerFixture(t)
+  const client = connect({ timerTicks: true })
+  const legacy = connect()
+  const [initial] = await Promise.all([nextEvent(client, 'checkout:update'), nextEvent(legacy, 'checkout:update')])
+  let snapshots = 0
+  client.on('checkout:update', () => snapshots++)
+  const [ticks, full] = await Promise.all([nextEvent(client, 'checkout:tick'), nextEvent(legacy, 'checkout:update')])
+  assert.equal(snapshots, 0)
+  assert.equal(ticks.length, 1)
+  assert.deepEqual(Object.keys(ticks[0]).sort(), ['checkoutId', 'timeRemainingSeconds'])
+  assert.equal(ticks[0].checkoutId, initial.users[0].checkout.id)
+  assert.ok(Math.abs(ticks[0].timeRemainingSeconds - full.users[0].timeRemainingSeconds) <= 1)
 })

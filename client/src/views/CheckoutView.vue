@@ -115,10 +115,12 @@ import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../lib/api.js'
 import { choresToDo, formatDuration } from '../lib/format.js'
+import { useTimerTicks } from '../lib/timers.js'
 
 const socket = inject('socket')
 const router = useRouter()
 const users = ref([])
+useTimerTicks(socket, () => users.value)
 const chores = ref([])
 const kioskMessage = ref('')
 const error = ref('')

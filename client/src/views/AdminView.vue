@@ -296,6 +296,7 @@ import { useRouter } from 'vue-router'
 import AdminNav from '../components/AdminNav.vue'
 import { api } from '../lib/api.js'
 import { choresToDo, formatDate, formatDuration } from '../lib/format.js'
+import { useTimerTicks } from '../lib/timers.js'
 
 const router = useRouter()
 const socket = inject('socket')
@@ -307,6 +308,7 @@ const error = ref('')
 const notice = ref('')
 const familySpaceProtected = ref(false)
 const users = ref([])
+useTimerTicks(socket, () => users.value)
 const items = ref([])
 const chores = ref([])
 const completions = ref([])

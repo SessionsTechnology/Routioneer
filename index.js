@@ -51,7 +51,7 @@ export async function createApplication(options = {}) {
   let publishedDay = localDate(new Date(), service.settings.timeZone).key
   const publishCheckoutState = async ({ force = false } = {}) => {
     const sockets = [...io.sockets.sockets.values()]
-    const recipients = sockets.filter((socket) => {
+    let recipients = sockets.filter((socket) => {
       const allowed = canReceiveCheckoutState(socket)
       if (!allowed && socket.data.hadCheckoutAccess) socket.emit('family:locked')
       socket.data.hadCheckoutAccess = allowed
@@ -61,7 +61,17 @@ export async function createApplication(options = {}) {
     // A read from another screen may already have applied the midnight reset.
     const today = localDate(new Date(), service.settings.timeZone).key
     const rollover = publishedDay !== today || service.needsDailyReset()
-    if (!force && !rollover && !service.hasActiveTimedCheckout()) return
+    if (!force && !rollover) {
+      if (!service.hasActiveTimedCheckout()) return
+      // Older tabs expect the full board even on timer-only updates.
+      const ticking = recipients.filter((socket) => socket.handshake.auth?.timerTicks === true)
+      if (ticking.length) {
+        const timers = service.getTimerUpdates()
+        for (const socket of ticking) socket.volatile.emit('checkout:tick', timers)
+        recipients = recipients.filter((socket) => socket.handshake.auth?.timerTicks !== true)
+        if (!recipients.length) return
+      }
+    }
     const state = await service.getPublicState()
     publishedDay = today
     for (const socket of recipients) {
