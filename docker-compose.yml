@@ -4,6 +4,7 @@ services:
     pull_policy: always
     environment:
       TZ: ${TZ:-America/Chicago}
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
       DATABASE_FILE: /data/db.json
     ports:
       - "${PORT:-3001}:3001"
